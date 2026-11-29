@@ -14,6 +14,7 @@ class FMcpServerRunnable;
 class FEditorCommands;
 class FBlueprintCommands;
 class FPCGCommands;
+class FInspectCommands;
 class FPythonExecutor;
 
 // Command request structure
@@ -94,6 +95,7 @@ private:
 	TSharedPtr<FEditorCommands> EditorCommandHandler;
 	TSharedPtr<FBlueprintCommands> BlueprintCommandHandler;
 	TSharedPtr<FPCGCommands> PCGCommandHandler;
+	TSharedPtr<FInspectCommands> InspectCommandHandler;
 	TSharedPtr<FPythonExecutor> PythonExecutorHandler;
 
 	// Command queues (thread-safe)

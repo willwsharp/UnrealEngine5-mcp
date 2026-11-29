@@ -3,6 +3,7 @@
 #include "Commands/EditorCommands.h"
 #include "Commands/BlueprintCommands.h"
 #include "Commands/PCGCommands.h"
+#include "Commands/InspectCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -31,6 +32,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	EditorCommandHandler = MakeShared<FEditorCommands>();
 	BlueprintCommandHandler = MakeShared<FBlueprintCommands>();
 	PCGCommandHandler = MakeShared<FPCGCommands>();
+	InspectCommandHandler = MakeShared<FInspectCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -39,6 +41,7 @@ UUnrealEngineMCPBridge::~UUnrealEngineMCPBridge()
 	EditorCommandHandler.Reset();
 	BlueprintCommandHandler.Reset();
 	PCGCommandHandler.Reset();
+	InspectCommandHandler.Reset();
 	PythonExecutorHandler.Reset();
 }
 
@@ -235,7 +238,16 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 			ResultJson = BlueprintCommandHandler->HandleCommand(CommandType, Params);
 		}
 		// PCG commands
-		else if (CommandType == TEXT("create_pcg_graph") ||
+		else if (CommandType == TEXT("get_asset_properties") ||
+					 CommandType == TEXT("get_datatable_rows") ||
+					 CommandType == TEXT("find_blueprint_usages") ||
+					 CommandType == TEXT("get_world_settings") ||
+					 CommandType == TEXT("get_behavior_tree") ||
+					 CommandType == TEXT("get_blackboard"))
+			{
+				ResultJson = InspectCommandHandler->HandleCommand(CommandType, Params);
+			}
+			else if (CommandType == TEXT("create_pcg_graph") ||
 				 CommandType == TEXT("analyze_pcg_graph") ||
 				 CommandType == TEXT("set_pcg_graph_to_component") ||
 				 CommandType == TEXT("add_pcg_sampler_node") ||

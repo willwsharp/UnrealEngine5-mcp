@@ -46,6 +46,9 @@ public class UnrealEngineMCP : ModuleRules
 				"BlueprintEditorLibrary",
 				"UMGEditor",
 				"WorldPartitionEditor",
+				// Behavior tree / blackboard inspection
+				"AIModule",
+				"EngineSettings",
 				// PCG (Procedural Content Generation) support
 				"PCG"
 			}
