@@ -74,6 +74,14 @@
 #include "NiagaraNodeOutput.h"
 #include "Algo/Reverse.h"
 
+// Widget tree inspection
+#include "WidgetBlueprint.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Widget.h"
+#include "Components/PanelWidget.h"
+#include "Components/PanelSlot.h"
+#include "Components/TextBlock.h"
+
 namespace
 {
 	constexpr int32 MaxArrayElements = 200;
@@ -441,6 +449,7 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleCommand(const FString& CommandTy
 	if (CommandType == TEXT("get_editor_log")) return HandleGetEditorLog(Params);
 	if (CommandType == TEXT("get_niagara_system")) return HandleGetNiagaraSystem(Params);
 	if (CommandType == TEXT("get_anim_state_machines")) return HandleGetAnimStateMachines(Params);
+	if (CommandType == TEXT("get_widget_tree")) return HandleGetWidgetTree(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown inspect command: %s"), *CommandType));
 }
 
@@ -1571,5 +1580,86 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetNiagaraSystem(const TSharedPt
 	R->SetNumberField(TEXT("warmup_time"), System->GetWarmupTime());
 	R->SetArrayField(TEXT("emitters"), Emitters);
 	R->SetArrayField(TEXT("user_parameters"), UserParams);
+	return R;
+}
+
+namespace
+{
+	TSharedPtr<FJsonObject> WidgetToJson(UWidget* Widget, bool bDetail, const FInspectContext& Ctx, int32 Depth)
+	{
+		TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+		J->SetStringField(TEXT("name"), Widget->GetName());
+		J->SetStringField(TEXT("class"), Widget->GetClass()->GetName());
+		J->SetBoolField(TEXT("is_variable"), Widget->bIsVariable != 0);
+		J->SetStringField(TEXT("visibility"), StaticEnum<ESlateVisibility>()->GetNameStringByValue(static_cast<int64>(Widget->GetVisibility())));
+		if (const UTextBlock* Text = Cast<UTextBlock>(Widget))
+		{
+			J->SetStringField(TEXT("text"), Text->GetText().ToString());
+		}
+		if (bDetail)
+		{
+			J->SetObjectField(TEXT("changed_properties"), ObjectToJson(Widget, Widget->GetClass()->GetDefaultObject(), 2, Ctx, FString()));
+			if (Widget->Slot)
+			{
+				J->SetObjectField(TEXT("slot"), ObjectToJson(Widget->Slot, Widget->Slot->GetClass()->GetDefaultObject(), 2, Ctx, FString()));
+			}
+		}
+		if (const UPanelWidget* Panel = Cast<UPanelWidget>(Widget))
+		{
+			if (Depth > 0 && Panel->GetChildrenCount() > 0)
+			{
+				TArray<TSharedPtr<FJsonValue>> Children;
+				for (int32 i = 0; i < Panel->GetChildrenCount(); ++i)
+				{
+					if (UWidget* Child = Panel->GetChildAt(i))
+					{
+						Children.Add(MakeShared<FJsonValueObject>(WidgetToJson(Child, bDetail, Ctx, Depth - 1)));
+					}
+				}
+				J->SetArrayField(TEXT("children"), Children);
+			}
+		}
+		return J;
+	}
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetWidgetTree(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	UWidgetBlueprint* WidgetBP = Cast<UWidgetBlueprint>(LoadAnyAsset(AssetPath));
+	if (!WidgetBP)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("WidgetBlueprint not found: %s"), *AssetPath));
+	}
+	bool bDetail = false;
+	Params->TryGetBoolField(TEXT("detail"), bDetail);
+	const int32 MaxDepth = GetIntParam(Params, TEXT("max_depth"), 20);
+
+	FInspectContext Ctx;
+	Ctx.Root = WidgetBP;
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("asset_path"), WidgetBP->GetPathName());
+	R->SetStringField(TEXT("parent_class"), WidgetBP->ParentClass ? WidgetBP->ParentClass->GetPathName() : FString());
+	if (WidgetBP->WidgetTree && WidgetBP->WidgetTree->RootWidget)
+	{
+		R->SetObjectField(TEXT("root"), WidgetToJson(WidgetBP->WidgetTree->RootWidget, bDetail, Ctx, MaxDepth));
+	}
+
+	// Property and event bindings set in the designer (a widget property driven by a function)
+	TArray<TSharedPtr<FJsonValue>> Bindings;
+	for (const FDelegateEditorBinding& B : WidgetBP->Bindings)
+	{
+		TSharedPtr<FJsonObject> BJ = MakeShared<FJsonObject>();
+		BJ->SetStringField(TEXT("widget"), B.ObjectName);
+		BJ->SetStringField(TEXT("property"), B.PropertyName.ToString());
+		BJ->SetStringField(TEXT("function"), B.FunctionName.ToString());
+		Bindings.Add(MakeShared<FJsonValueObject>(BJ));
+	}
+	R->SetArrayField(TEXT("bindings"), Bindings);
 	return R;
 }

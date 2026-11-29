@@ -142,6 +142,22 @@ def register_inspect_tools(mcp: FastMCP):
         })
 
     @mcp.tool()
+    def get_widget_tree(
+        asset_path: str,
+        detail: bool = False,
+        max_depth: int = 20
+    ) -> Dict[str, Any]:
+        """Read a Widget Blueprint's designer tree as a nested list: each widget's name, class, visibility,
+        whether it is a variable, its text (TextBlocks) and its children, plus the designer bindings
+        (widget property -> function). Nested widget Blueprints show as their class (e.g. WBP_Text_C).
+        detail=True adds each widget's changed properties and slot settings (padding, alignment, size)."""
+        return get_unreal_client().execute_command("get_widget_tree", {
+            "asset_path": asset_path,
+            "detail": detail,
+            "max_depth": max_depth
+        })
+
+    @mcp.tool()
     def get_blackboard(asset_path: str) -> Dict[str, Any]:
         """Read a Blackboard asset: parent and keys with their types."""
         return get_unreal_client().execute_command("get_blackboard", {
