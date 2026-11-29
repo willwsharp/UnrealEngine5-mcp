@@ -64,6 +64,8 @@
 #include "AnimStateTransitionNode.h"
 #include "NiagaraSystem.h"
 #include "NiagaraEmitter.h"
+#include "NiagaraScript.h"
+#include "NiagaraParameterStore.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraRendererProperties.h"
 #include "NiagaraScriptSource.h"
@@ -1237,10 +1239,26 @@ namespace
 			{
 				continue;
 			}
-			const FString Default = Pin->GetDefaultAsString();
+			FString Default = Pin->GetDefaultAsString();
 			if (Default.IsEmpty() && Pin->LinkedTo.Num() == 0)
 			{
 				continue;
+			}
+			// Enum pins default to the internal name ("NewEnumerator2"); add the display name the editor shows.
+			if (!Default.IsEmpty())
+			{
+				if (const UEnum* PinEnum = Cast<UEnum>(Pin->PinType.PinSubCategoryObject.Get()))
+				{
+					const int64 EnumValue = PinEnum->GetValueByNameString(Default);
+					if (EnumValue != INDEX_NONE)
+					{
+						const FString Display = PinEnum->GetDisplayNameTextByValue(EnumValue).ToString();
+						if (!Display.IsEmpty() && Display != Default)
+						{
+							Default = FString::Printf(TEXT("%s [%s]"), *Display, *Default);
+						}
+					}
+				}
 			}
 			TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
 			if (!Default.IsEmpty()) { P->SetStringField(TEXT("default"), Default); }
@@ -1257,6 +1275,54 @@ namespace
 				P->SetArrayField(TEXT("linked_to"), Links);
 			}
 			Out->SetObjectField(Pin->PinName.ToString(), P);
+		}
+		return Out;
+	}
+
+	// Collects every string under Value that is an asset path (/Game/... or /Engine/...), keyed by where it was found.
+	void CollectAssetRefs(const TSharedPtr<FJsonValue>& Value, const FString& Path, TSharedPtr<FJsonObject>& Out)
+	{
+		if (!Value.IsValid()) { return; }
+		FString S;
+		if (Value->TryGetString(S))
+		{
+			if (S.StartsWith(TEXT("/Game/")) || S.StartsWith(TEXT("/Engine/")))
+			{
+				Out->SetStringField(Path, S);
+			}
+			return;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+		if (Value->TryGetArray(Arr))
+		{
+			for (int32 i = 0; i < Arr->Num(); ++i)
+			{
+				CollectAssetRefs((*Arr)[i], FString::Printf(TEXT("%s[%d]"), *Path, i), Out);
+			}
+			return;
+		}
+		const TSharedPtr<FJsonObject>* Obj = nullptr;
+		if (Value->TryGetObject(Obj) && Obj)
+		{
+			for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Obj)->Values)
+			{
+				CollectAssetRefs(Pair.Value, Path.IsEmpty() ? Pair.Key : (Path + TEXT(".") + Pair.Key), Out);
+			}
+		}
+	}
+
+	// The values set on a Niagara script's module inputs (rapid iteration parameters), as "name": "value".
+	TSharedPtr<FJsonObject> RapidIterationValues(const UNiagaraScript* Script)
+	{
+		TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();
+		if (!Script) { return Out; }
+		const FNiagaraParameterStore& Store = Script->RapidIterationParameters;
+		for (const FNiagaraVariableWithOffset& Var : Store.ReadParameterVariables())
+		{
+			const FNiagaraTypeDefinition Type = Var.GetType();
+			if (Var.Offset == INDEX_NONE || !Type.IsValid() || Type.IsDataInterface() || Type.IsUObject()) { continue; }
+			const uint8* Data = Store.GetParameterData(Var.Offset, Type);
+			Out->SetStringField(Var.GetName().ToString(), Type.ToString(Data));
 		}
 		return Out;
 	}
@@ -1363,6 +1429,8 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetNiagaraSystem(const TSharedPt
 		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("NiagaraSystem not found: %s"), *AssetPath));
 	}
 	const int32 Depth = GetIntParam(Params, TEXT("max_depth"), 3);
+	bool bRendererDetail = false;
+	Params->TryGetBoolField(TEXT("renderer_detail"), bRendererDetail);
 
 	FInspectContext Ctx;
 	Ctx.Root = System;
@@ -1392,7 +1460,18 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetNiagaraSystem(const TSharedPt
 			TSharedPtr<FJsonObject> RJ = MakeShared<FJsonObject>();
 			RJ->SetStringField(TEXT("class"), Renderer->GetClass()->GetName());
 			RJ->SetBoolField(TEXT("enabled"), Renderer->GetIsEnabled());
-			RJ->SetObjectField(TEXT("changed_properties"), ObjectToJson(Renderer, Renderer->GetClass()->GetDefaultObject(), Depth, Ctx, FString()));
+			TSharedPtr<FJsonObject> Changed = ObjectToJson(Renderer, Renderer->GetClass()->GetDefaultObject(), Depth, Ctx, FString());
+			if (bRendererDetail)
+			{
+				RJ->SetObjectField(TEXT("changed_properties"), Changed);
+			}
+			else
+			{
+				// Short form: just the assets the renderer uses (meshes, materials, textures) and where they are set.
+				TSharedPtr<FJsonObject> Refs = MakeShared<FJsonObject>();
+				CollectAssetRefs(MakeShared<FJsonValueObject>(Changed), FString(), Refs);
+				RJ->SetObjectField(TEXT("assets"), Refs);
+			}
 			Renderers.Add(MakeShared<FJsonValueObject>(RJ));
 		}
 		E->SetArrayField(TEXT("renderers"), Renderers);
@@ -1454,6 +1533,20 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetNiagaraSystem(const TSharedPt
 						ModuleJson.Add(MakeShared<FJsonValueObject>(MJ));
 					}
 					G->SetArrayField(TEXT("modules"), ModuleJson);
+
+					// The numbers set on module inputs (spawn rate, lifetime, ...) live in the script's rapid-iteration
+					// parameters, not on the module's pins. Names look like Constants.<Emitter>.<Module>.<Input>.
+					const UNiagaraScript* GroupScript = nullptr;
+					switch (Out->GetUsage())
+					{
+					case ENiagaraScriptUsage::ParticleSpawnScript: GroupScript = Data->SpawnScriptProps.Script; break;
+					case ENiagaraScriptUsage::ParticleUpdateScript: GroupScript = Data->UpdateScriptProps.Script; break;
+					case ENiagaraScriptUsage::EmitterSpawnScript: GroupScript = Data->EmitterSpawnScriptProps.Script; break;
+					case ENiagaraScriptUsage::EmitterUpdateScript: GroupScript = Data->EmitterUpdateScriptProps.Script; break;
+					default: break;
+					}
+					TSharedPtr<FJsonObject> InputValues = RapidIterationValues(GroupScript);
+					if (InputValues->Values.Num() > 0) { G->SetObjectField(TEXT("module_input_values"), InputValues); }
 					Groups.Add(MakeShared<FJsonValueObject>(G));
 				}
 			}

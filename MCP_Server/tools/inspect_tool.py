@@ -109,13 +109,21 @@ def register_inspect_tools(mcp: FastMCP):
         return get_unreal_client().execute_command(command, params or {})
 
     @mcp.tool()
-    def get_niagara_system(asset_path: str, max_depth: int = 3) -> Dict[str, Any]:
-        """Read a NiagaraSystem: for each emitter its name, enabled flag, sim target, renderers (with
-        changed properties) and the module stack per group (spawn/update/...) with each module's
-        enabled flag, script and input overrides; plus the system's exposed user parameters."""
+    def get_niagara_system(
+        asset_path: str,
+        max_depth: int = 3,
+        renderer_detail: bool = False
+    ) -> Dict[str, Any]:
+        """Read a NiagaraSystem: for each emitter its name, enabled flag, sim target, renderers and the
+        module stack per group (spawn/update/...) with each module's enabled flag, script and input
+        overrides, plus module_input_values (the numbers set on module inputs, such as spawn rate and
+        lifetime, named Constants.<Emitter>.<Module>.<Input>); plus the system's exposed user parameters.
+        Renderers list just the assets they use (meshes, materials); renderer_detail=True returns all their
+        changed properties instead (very long)."""
         return get_unreal_client().execute_command("get_niagara_system", {
             "asset_path": asset_path,
-            "max_depth": max_depth
+            "max_depth": max_depth,
+            "renderer_detail": renderer_detail
         })
 
     @mcp.tool()
