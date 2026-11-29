@@ -49,6 +49,10 @@ public class UnrealEngineMCP : ModuleRules
 				// Behavior tree / blackboard inspection
 				"AIModule",
 				"EngineSettings",
+				// Animation graph and Niagara inspection
+				"AnimGraph",
+				"Niagara",
+				"NiagaraEditor",
 				// PCG (Procedural Content Generation) support
 				"PCG"
 			}

@@ -56,6 +56,22 @@
 #include "BehaviorTree/BTService.h"
 #include "BehaviorTree/BTTaskNode.h"
 
+// Animation graph and Niagara inspection
+#include "Animation/AnimBlueprint.h"
+#include "AnimStateNodeBase.h"
+#include "AnimStateNode.h"
+#include "AnimStateConduitNode.h"
+#include "AnimStateTransitionNode.h"
+#include "NiagaraSystem.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraRendererProperties.h"
+#include "NiagaraScriptSource.h"
+#include "NiagaraGraph.h"
+#include "NiagaraNodeFunctionCall.h"
+#include "NiagaraNodeOutput.h"
+#include "Algo/Reverse.h"
+
 namespace
 {
 	constexpr int32 MaxArrayElements = 200;
@@ -421,6 +437,8 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleCommand(const FString& CommandTy
 	if (CommandType == TEXT("get_blueprint_components")) return HandleGetBlueprintComponents(Params);
 	if (CommandType == TEXT("get_runtime_state")) return HandleGetRuntimeState(Params);
 	if (CommandType == TEXT("get_editor_log")) return HandleGetEditorLog(Params);
+	if (CommandType == TEXT("get_niagara_system")) return HandleGetNiagaraSystem(Params);
+	if (CommandType == TEXT("get_anim_state_machines")) return HandleGetAnimStateMachines(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown inspect command: %s"), *CommandType));
 }
 
@@ -1204,5 +1222,261 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetBlackboard(const TSharedPtr<F
 	R->SetStringField(TEXT("asset_path"), Data->GetPathName());
 	R->SetStringField(TEXT("parent"), Data->Parent ? Data->Parent->GetPathName() : FString());
 	R->SetArrayField(TEXT("keys"), Keys);
+	return R;
+}
+
+
+namespace
+{
+	TSharedPtr<FJsonObject> InputPinsToJson(UEdGraphNode* Node)
+	{
+		TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();
+		for (UEdGraphPin* Pin : Node->Pins)
+		{
+			if (!Pin || Pin->Direction != EGPD_Input || Pin->bHidden || Pin->PinType.PinCategory == TEXT("exec"))
+			{
+				continue;
+			}
+			const FString Default = Pin->GetDefaultAsString();
+			if (Default.IsEmpty() && Pin->LinkedTo.Num() == 0)
+			{
+				continue;
+			}
+			TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
+			if (!Default.IsEmpty()) { P->SetStringField(TEXT("default"), Default); }
+			if (Pin->LinkedTo.Num() > 0)
+			{
+				TArray<TSharedPtr<FJsonValue>> Links;
+				for (UEdGraphPin* Other : Pin->LinkedTo)
+				{
+					if (Other && Other->GetOwningNode())
+					{
+						Links.Add(Str(Other->GetOwningNode()->GetNodeTitle(ENodeTitleType::ListView).ToString() + TEXT(".") + Other->PinName.ToString()));
+					}
+				}
+				P->SetArrayField(TEXT("linked_to"), Links);
+			}
+			Out->SetObjectField(Pin->PinName.ToString(), P);
+		}
+		return Out;
+	}
+
+	TSharedPtr<FJsonObject> GraphNodesSummary(UEdGraph* Graph)
+	{
+		TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();
+		if (!Graph) { return Out; }
+		Out->SetStringField(TEXT("graph"), Graph->GetName());
+		TArray<TSharedPtr<FJsonValue>> Nodes;
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!Node) { continue; }
+			TSharedPtr<FJsonObject> N = MakeShared<FJsonObject>();
+			N->SetStringField(TEXT("title"), Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString());
+			N->SetStringField(TEXT("class"), Node->GetClass()->GetName());
+			N->SetStringField(TEXT("node_id"), Node->NodeGuid.ToString(EGuidFormats::Digits));
+			TSharedPtr<FJsonObject> Inputs = InputPinsToJson(Node);
+			if (Inputs->Values.Num() > 0) { N->SetObjectField(TEXT("inputs"), Inputs); }
+			Nodes.Add(MakeShared<FJsonValueObject>(N));
+		}
+		Out->SetArrayField(TEXT("nodes"), Nodes);
+		return Out;
+	}
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetAnimStateMachines(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	UAnimBlueprint* AnimBP = Cast<UAnimBlueprint>(LoadAnyAsset(AssetPath));
+	if (!AnimBP)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("AnimBlueprint not found: %s"), *AssetPath));
+	}
+	FString GraphFilter;
+	Params->TryGetStringField(TEXT("graph_filter"), GraphFilter);
+	bool bIncludeStateContents = true;
+	Params->TryGetBoolField(TEXT("include_state_contents"), bIncludeStateContents);
+
+	TArray<TSharedPtr<FJsonValue>> States;
+	TArray<TSharedPtr<FJsonValue>> Transitions;
+	const UEnum* BlendEnum = StaticEnum<EAlphaBlendOption>();
+
+	for (UEdGraph* Graph : FCommonUtils::GetAllGraphs(AnimBP))
+	{
+		if (!Graph) { continue; }
+		if (!GraphFilter.IsEmpty() && !Graph->GetName().Contains(GraphFilter)) { continue; }
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (UAnimStateTransitionNode* T = Cast<UAnimStateTransitionNode>(Node))
+			{
+				TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+				J->SetStringField(TEXT("state_machine_graph"), Graph->GetName());
+				UAnimStateNodeBase* From = T->GetPreviousState();
+				UAnimStateNodeBase* To = T->GetNextState();
+				J->SetStringField(TEXT("from"), From ? From->GetStateName() : FString());
+				J->SetStringField(TEXT("to"), To ? To->GetStateName() : FString());
+				J->SetNumberField(TEXT("crossfade_duration"), T->CrossfadeDuration);
+				J->SetStringField(TEXT("blend_mode"), BlendEnum ? BlendEnum->GetNameStringByValue(static_cast<int64>(T->BlendMode)) : FString());
+				J->SetNumberField(TEXT("priority_order"), T->PriorityOrder);
+				J->SetBoolField(TEXT("automatic_rule_from_sequence_player"), T->bAutomaticRuleBasedOnSequencePlayerInState);
+				if (T->BoundGraph)
+				{
+					J->SetObjectField(TEXT("rule"), GraphNodesSummary(T->BoundGraph));
+				}
+				Transitions.Add(MakeShared<FJsonValueObject>(J));
+			}
+			else if (UAnimStateNodeBase* S = Cast<UAnimStateNodeBase>(Node))
+			{
+				TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+				J->SetStringField(TEXT("state_machine_graph"), Graph->GetName());
+				J->SetStringField(TEXT("name"), S->GetStateName());
+				J->SetStringField(TEXT("kind"), Cast<UAnimStateConduitNode>(Node) ? TEXT("conduit") : (Cast<UAnimStateNode>(Node) ? TEXT("state") : *Node->GetClass()->GetName()));
+				if (bIncludeStateContents && S->GetBoundGraph())
+				{
+					J->SetObjectField(TEXT("contents"), GraphNodesSummary(S->GetBoundGraph()));
+				}
+				States.Add(MakeShared<FJsonValueObject>(J));
+			}
+		}
+	}
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("asset_path"), AnimBP->GetPathName());
+	R->SetArrayField(TEXT("states"), States);
+	R->SetArrayField(TEXT("transitions"), Transitions);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetNiagaraSystem(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	UNiagaraSystem* System = Cast<UNiagaraSystem>(LoadAnyAsset(AssetPath));
+	if (!System)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("NiagaraSystem not found: %s"), *AssetPath));
+	}
+	const int32 Depth = GetIntParam(Params, TEXT("max_depth"), 3);
+
+	FInspectContext Ctx;
+	Ctx.Root = System;
+
+	TArray<TSharedPtr<FJsonValue>> Emitters;
+	for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+	{
+		TSharedPtr<FJsonObject> E = MakeShared<FJsonObject>();
+		E->SetStringField(TEXT("name"), Handle.GetName().ToString());
+		E->SetBoolField(TEXT("enabled"), Handle.GetIsEnabled());
+
+		FVersionedNiagaraEmitter Versioned = Handle.GetInstance();
+		FVersionedNiagaraEmitterData* Data = Versioned.GetEmitterData();
+		if (!Data)
+		{
+			Emitters.Add(MakeShared<FJsonValueObject>(E));
+			continue;
+		}
+		E->SetStringField(TEXT("emitter_asset"), Versioned.Emitter ? Versioned.Emitter->GetPathName() : FString());
+		E->SetStringField(TEXT("sim_target"), StaticEnum<ENiagaraSimTarget>()->GetNameStringByValue(static_cast<int64>(Data->SimTarget)));
+		E->SetBoolField(TEXT("local_space"), Data->bLocalSpace);
+
+		TArray<TSharedPtr<FJsonValue>> Renderers;
+		for (UNiagaraRendererProperties* Renderer : Data->GetRenderers())
+		{
+			if (!Renderer) { continue; }
+			TSharedPtr<FJsonObject> RJ = MakeShared<FJsonObject>();
+			RJ->SetStringField(TEXT("class"), Renderer->GetClass()->GetName());
+			RJ->SetBoolField(TEXT("enabled"), Renderer->GetIsEnabled());
+			RJ->SetObjectField(TEXT("changed_properties"), ObjectToJson(Renderer, Renderer->GetClass()->GetDefaultObject(), Depth, Ctx, FString()));
+			Renderers.Add(MakeShared<FJsonValueObject>(RJ));
+		}
+		E->SetArrayField(TEXT("renderers"), Renderers);
+
+		TArray<TSharedPtr<FJsonValue>> Groups;
+		if (UNiagaraScriptSource* Source = Cast<UNiagaraScriptSource>(Data->GraphSource))
+		{
+			if (UNiagaraGraph* Graph = Source->NodeGraph)
+			{
+				TArray<UNiagaraNodeOutput*> OutputNodes;
+				for (UEdGraphNode* GraphNode : Graph->Nodes)
+				{
+					if (UNiagaraNodeOutput* OutNode = Cast<UNiagaraNodeOutput>(GraphNode))
+					{
+						OutputNodes.Add(OutNode);
+					}
+				}
+				for (UNiagaraNodeOutput* Out : OutputNodes)
+				{
+					TSharedPtr<FJsonObject> G = MakeShared<FJsonObject>();
+					G->SetStringField(TEXT("usage"), StaticEnum<ENiagaraScriptUsage>()->GetNameStringByValue(static_cast<int64>(Out->GetUsage())));
+					// Walk the parameter-map chain backwards from the output node: Input -> module -> module -> Output.
+					TArray<UNiagaraNodeFunctionCall*> Modules;
+					{
+						UEdGraphNode* Current = Out;
+						TSet<UEdGraphNode*> Visited;
+						while (Current && !Visited.Contains(Current))
+						{
+							Visited.Add(Current);
+							UEdGraphNode* Previous = nullptr;
+							for (UEdGraphPin* Pin : Current->Pins)
+							{
+								if (!Pin || Pin->Direction != EGPD_Input || Pin->LinkedTo.Num() == 0) { continue; }
+								const UObject* SubType = Pin->PinType.PinSubCategoryObject.Get();
+								if (SubType && SubType->GetName().Contains(TEXT("ParameterMap")))
+								{
+									Previous = Pin->LinkedTo[0]->GetOwningNode();
+									break;
+								}
+							}
+							if (UNiagaraNodeFunctionCall* Fn = Cast<UNiagaraNodeFunctionCall>(Previous))
+							{
+								Modules.Add(Fn);
+							}
+							Current = Previous;
+						}
+						Algo::Reverse(Modules);
+					}
+					TArray<TSharedPtr<FJsonValue>> ModuleJson;
+					for (UNiagaraNodeFunctionCall* M : Modules)
+					{
+						if (!M) { continue; }
+						TSharedPtr<FJsonObject> MJ = MakeShared<FJsonObject>();
+						MJ->SetStringField(TEXT("name"), M->GetFunctionName());
+						MJ->SetBoolField(TEXT("enabled"), M->IsNodeEnabled());
+						MJ->SetStringField(TEXT("script"), M->FunctionScript ? M->FunctionScript->GetPathName() : FString());
+						TSharedPtr<FJsonObject> Inputs = InputPinsToJson(M);
+						if (Inputs->Values.Num() > 0) { MJ->SetObjectField(TEXT("inputs"), Inputs); }
+						ModuleJson.Add(MakeShared<FJsonValueObject>(MJ));
+					}
+					G->SetArrayField(TEXT("modules"), ModuleJson);
+					Groups.Add(MakeShared<FJsonValueObject>(G));
+				}
+			}
+		}
+		E->SetArrayField(TEXT("stack"), Groups);
+		Emitters.Add(MakeShared<FJsonValueObject>(E));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> UserParams;
+	TArray<FNiagaraVariable> Vars;
+	System->GetExposedParameters().GetParameters(Vars);
+	for (const FNiagaraVariable& V : Vars)
+	{
+		TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
+		P->SetStringField(TEXT("name"), V.GetName().ToString());
+		P->SetStringField(TEXT("type"), V.GetType().GetName());
+		UserParams.Add(MakeShared<FJsonValueObject>(P));
+	}
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("asset_path"), System->GetPathName());
+	R->SetNumberField(TEXT("warmup_time"), System->GetWarmupTime());
+	R->SetArrayField(TEXT("emitters"), Emitters);
+	R->SetArrayField(TEXT("user_parameters"), UserParams);
 	return R;
 }

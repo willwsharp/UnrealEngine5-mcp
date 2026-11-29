@@ -11,6 +11,8 @@
  *  - get_world_settings   : GameMode override etc. for the open level
  *  - get_behavior_tree    : tree structure of a BehaviorTree
  *  - get_blackboard       : keys of a BlackboardData asset
+ *  - get_niagara_system   : emitters, renderers, module stack and exposed parameters of a NiagaraSystem
+ *  - get_anim_state_machines: states and transitions (with rule graphs) of an AnimBlueprint
  * None of these modify any asset.
  */
 class UNREALENGINEMCP_API FInspectCommands
@@ -31,6 +33,8 @@ private:
 	TSharedPtr<FJsonObject> HandleGetBlueprintComponents(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetRuntimeState(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetEditorLog(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetNiagaraSystem(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetAnimStateMachines(const TSharedPtr<FJsonObject>& Params);
 };
 
 /**

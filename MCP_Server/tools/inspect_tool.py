@@ -95,6 +95,31 @@ def register_inspect_tools(mcp: FastMCP):
         })
 
     @mcp.tool()
+    def get_niagara_system(asset_path: str, max_depth: int = 3) -> Dict[str, Any]:
+        """Read a NiagaraSystem: for each emitter its name, enabled flag, sim target, renderers (with
+        changed properties) and the module stack per group (spawn/update/...) with each module's
+        enabled flag, script and input overrides; plus the system's exposed user parameters."""
+        return get_unreal_client().execute_command("get_niagara_system", {
+            "asset_path": asset_path,
+            "max_depth": max_depth
+        })
+
+    @mcp.tool()
+    def get_anim_state_machines(
+        asset_path: str,
+        graph_filter: str = "",
+        include_state_contents: bool = True
+    ) -> Dict[str, Any]:
+        """Read an AnimBlueprint's state machines: every state/conduit (with the nodes it plays) and
+        every transition (from, to, crossfade duration, blend mode, priority, and the nodes of its rule
+        graph with their input pins). graph_filter is a substring of the state machine graph name."""
+        return get_unreal_client().execute_command("get_anim_state_machines", {
+            "asset_path": asset_path,
+            "graph_filter": graph_filter,
+            "include_state_contents": include_state_contents
+        })
+
+    @mcp.tool()
     def get_blackboard(asset_path: str) -> Dict[str, Any]:
         """Read a Blackboard asset: parent and keys with their types."""
         return get_unreal_client().execute_command("get_blackboard", {

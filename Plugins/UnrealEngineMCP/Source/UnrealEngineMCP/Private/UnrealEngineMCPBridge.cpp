@@ -248,7 +248,9 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("get_blackboard") ||
 					 CommandType == TEXT("get_blueprint_components") ||
 					 CommandType == TEXT("get_runtime_state") ||
-					 CommandType == TEXT("get_editor_log"))
+					 CommandType == TEXT("get_editor_log") ||
+					 CommandType == TEXT("get_niagara_system") ||
+					 CommandType == TEXT("get_anim_state_machines"))
 			{
 				ResultJson = InspectCommandHandler->HandleCommand(CommandType, Params);
 			}
