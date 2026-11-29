@@ -20,6 +20,19 @@
 #include "GameMapsSettings.h"
 #include "GameplayTagContainer.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/FileManager.h"
+#include "EngineUtils.h"
+#include "Engine/SimpleConstructionScript.h"
+#include "Engine/SCS_Node.h"
+#include "GameFramework/Actor.h"
+#include "Components/ActorComponent.h"
+#include "GenericPlatform/GenericPlatformOutputDevices.h"
+#include "Kismet2/CompilerResultsLog.h"
+#include "Kismet2/KismetEditorUtilities.h"
+#include "Logging/TokenizedMessage.h"
+#include "Misc/Paths.h"
+#include "Editor/EditorEngine.h"
+#include "PlayInEditorDataTypes.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_DynamicCast.h"
@@ -130,7 +143,7 @@ namespace
 			{
 				continue;
 			}
-			static const TSet<FName> AlwaysSkip = { FName("ParentNode"), FName("TreeAsset") };
+			static const TSet<FName> AlwaysSkip = { FName("ParentNode"), FName("TreeAsset"), FName("AttachParent"), FName("AttachChildren") };
 			if (AlwaysSkip.Contains(P->GetFName()) || (Skip && Skip->Contains(P->GetFName())))
 			{
 				continue;
@@ -199,7 +212,7 @@ namespace
 			{
 				return MakeShared<FJsonValueNull>();
 			}
-			const bool bInline = Depth > 0 && !Obj->IsA<UClass>() && !Obj->IsAsset() && Ctx.Root
+			const bool bInline = Depth > 0 && !Obj->IsA<UClass>() && !Obj->IsAsset() && !Obj->IsA<UActorComponent>() && !Obj->IsA<AActor>() && Ctx.Root
 				&& (Obj->IsIn(Ctx.Root) || Obj->GetOutermost() == Ctx.Root->GetOutermost());
 			if (bInline)
 			{
@@ -400,7 +413,307 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleCommand(const FString& CommandTy
 	if (CommandType == TEXT("get_world_settings")) return HandleGetWorldSettings(Params);
 	if (CommandType == TEXT("get_behavior_tree")) return HandleGetBehaviorTree(Params);
 	if (CommandType == TEXT("get_blackboard")) return HandleGetBlackboard(Params);
+	if (CommandType == TEXT("get_blueprint_components")) return HandleGetBlueprintComponents(Params);
+	if (CommandType == TEXT("get_runtime_state")) return HandleGetRuntimeState(Params);
+	if (CommandType == TEXT("get_editor_log")) return HandleGetEditorLog(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown inspect command: %s"), *CommandType));
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetBlueprintComponents(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	FString Filter;
+	Params->TryGetStringField(TEXT("property_filter"), Filter);
+	const int32 Depth = GetIntParam(Params, TEXT("max_depth"), 3);
+
+	UBlueprint* BP = Cast<UBlueprint>(LoadAnyAsset(AssetPath));
+	if (!BP || !BP->GeneratedClass)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint (compiled) not found: %s"), *AssetPath));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Components;
+
+	// Components added in this Blueprint and its Blueprint parents (Components panel)
+	TArray<UBlueprint*> Chain;
+	UBlueprint::GetBlueprintHierarchyFromClass(BP->GeneratedClass, Chain);
+	for (UBlueprint* B : Chain)
+	{
+		if (!B || !B->SimpleConstructionScript)
+		{
+			continue;
+		}
+		for (USCS_Node* Node : B->SimpleConstructionScript->GetAllNodes())
+		{
+			if (!Node || !Node->ComponentTemplate)
+			{
+				continue;
+			}
+			UActorComponent* Template = Node->ComponentTemplate;
+			FInspectContext Ctx;
+			Ctx.Root = Template;
+			TSharedPtr<FJsonObject> C = MakeShared<FJsonObject>();
+			C->SetStringField(TEXT("source"), TEXT("blueprint"));
+			C->SetStringField(TEXT("defined_in"), B->GetName());
+			C->SetStringField(TEXT("name"), Node->GetVariableName().ToString());
+			C->SetStringField(TEXT("class"), Node->ComponentClass ? Node->ComponentClass->GetName() : FString());
+			C->SetStringField(TEXT("attach_parent"), Node->ParentComponentOrVariableName.ToString());
+			C->SetObjectField(TEXT("changed_properties"),
+				ObjectToJson(Template, Template->GetClass()->GetDefaultObject(), Depth, Ctx, Filter));
+			Components.Add(MakeShared<FJsonValueObject>(C));
+		}
+	}
+
+	// Native components on the class defaults (Mesh, CapsuleComponent, CharacterMovement, ...)
+	if (const AActor* CDO = Cast<AActor>(BP->GeneratedClass->GetDefaultObject()))
+	{
+		for (UActorComponent* Comp : CDO->GetComponents())
+		{
+			if (!Comp)
+			{
+				continue;
+			}
+			FInspectContext Ctx;
+			Ctx.Root = Comp;
+			const UObject* Baseline = Comp->GetArchetype();
+			TSharedPtr<FJsonObject> C = MakeShared<FJsonObject>();
+			C->SetStringField(TEXT("source"), TEXT("class_defaults"));
+			C->SetStringField(TEXT("name"), Comp->GetName());
+			C->SetStringField(TEXT("class"), Comp->GetClass()->GetName());
+			C->SetObjectField(TEXT("changed_properties"), ObjectToJson(Comp, Baseline, Depth, Ctx, Filter));
+			Components.Add(MakeShared<FJsonValueObject>(C));
+		}
+	}
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("blueprint"), BP->GetPathName());
+	R->SetNumberField(TEXT("count"), Components.Num());
+	R->SetArrayField(TEXT("components"), Components);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetRuntimeState(const TSharedPtr<FJsonObject>& Params)
+{
+	UWorld* World = GEditor ? GEditor->PlayWorld.Get() : nullptr;
+	if (!World)
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Not playing in editor. Start a play session (pie_start, or press Play) first."));
+	}
+	FString ActorFilter, ComponentFilter, PropertyFilter;
+	Params->TryGetStringField(TEXT("actor_filter"), ActorFilter);
+	Params->TryGetStringField(TEXT("component_filter"), ComponentFilter);
+	Params->TryGetStringField(TEXT("property_filter"), PropertyFilter);
+	const int32 Limit = GetIntParam(Params, TEXT("limit"), 10);
+	const int32 Depth = GetIntParam(Params, TEXT("max_depth"), 3);
+	const bool bWantValues = !PropertyFilter.IsEmpty() || !ComponentFilter.IsEmpty();
+
+	TArray<TSharedPtr<FJsonValue>> Actors;
+	int32 Matched = 0;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* Actor = *It;
+		const FString Label = Actor->GetActorNameOrLabel();
+		const FString ClassName = Actor->GetClass()->GetName();
+		if (!ActorFilter.IsEmpty() && !Label.Contains(ActorFilter, ESearchCase::IgnoreCase) && !ClassName.Contains(ActorFilter, ESearchCase::IgnoreCase))
+		{
+			continue;
+		}
+		++Matched;
+		if (Actors.Num() >= Limit)
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> A = MakeShared<FJsonObject>();
+		A->SetStringField(TEXT("name"), Label);
+		A->SetStringField(TEXT("class"), ClassName);
+		A->SetStringField(TEXT("location"), Actor->GetActorLocation().ToString());
+		if (bWantValues)
+		{
+			if (!PropertyFilter.IsEmpty())
+			{
+				FInspectContext Ctx;
+				Ctx.Root = Actor;
+				const TSharedPtr<FJsonObject> ActorProps = ObjectToJson(Actor, nullptr, Depth, Ctx, PropertyFilter); if (ActorProps->Values.Num() > 0) { A->SetObjectField(TEXT("properties"), ActorProps); }
+			}
+			TArray<TSharedPtr<FJsonValue>> Comps;
+			for (UActorComponent* Comp : Actor->GetComponents())
+			{
+				if (!Comp)
+				{
+					continue;
+				}
+				if (!ComponentFilter.IsEmpty() && !Comp->GetName().Contains(ComponentFilter, ESearchCase::IgnoreCase)
+					&& !Comp->GetClass()->GetName().Contains(ComponentFilter, ESearchCase::IgnoreCase))
+				{
+					continue;
+				}
+				FInspectContext Ctx;
+				Ctx.Root = Comp;
+				TSharedPtr<FJsonObject> C = MakeShared<FJsonObject>();
+				C->SetStringField(TEXT("name"), Comp->GetName());
+				C->SetStringField(TEXT("class"), Comp->GetClass()->GetName());
+				const TSharedPtr<FJsonObject> CompProps = ObjectToJson(Comp, nullptr, Depth, Ctx, PropertyFilter); if (!PropertyFilter.IsEmpty() && CompProps->Values.Num() == 0) { continue; } C->SetObjectField(TEXT("properties"), CompProps);
+				Comps.Add(MakeShared<FJsonValueObject>(C));
+			}
+			A->SetArrayField(TEXT("components"), Comps);
+		}
+		Actors.Add(MakeShared<FJsonValueObject>(A));
+	}
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("play_world"), World->GetPathName());
+	R->SetNumberField(TEXT("matched"), Matched);
+	R->SetNumberField(TEXT("returned"), Actors.Num());
+	R->SetArrayField(TEXT("actors"), Actors);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetEditorLog(const TSharedPtr<FJsonObject>& Params)
+{
+	const int32 Lines = FMath::Clamp(GetIntParam(Params, TEXT("lines"), 100), 1, 2000);
+	FString Contains;
+	Params->TryGetStringField(TEXT("contains"), Contains);
+
+	const FString Path = FGenericPlatformOutputDevices::GetAbsoluteLogFilename();
+	TUniquePtr<FArchive> Reader(IFileManager::Get().CreateFileReader(*Path, FILEREAD_AllowWrite));
+	if (!Reader)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Cannot open log file: %s"), *Path));
+	}
+	const int64 Size = Reader->TotalSize();
+	const int64 Window = FMath::Min<int64>(Size, 4 * 1024 * 1024);
+	Reader->Seek(Size - Window);
+	TArray<uint8> Bytes;
+	Bytes.SetNumUninitialized(static_cast<int32>(Window));
+	Reader->Serialize(Bytes.GetData(), Window);
+	Bytes.Add(0);
+	FString Text = FString(FUTF8ToTCHAR(reinterpret_cast<const ANSICHAR*>(Bytes.GetData())).Get());
+
+	TArray<FString> All;
+	Text.ParseIntoArrayLines(All, true);
+	TArray<FString> Picked;
+	for (const FString& Line : All)
+	{
+		if (Contains.IsEmpty() || Line.Contains(Contains, ESearchCase::IgnoreCase))
+		{
+			Picked.Add(Line);
+		}
+	}
+	const int32 Skip = FMath::Max(0, Picked.Num() - Lines);
+
+	TArray<TSharedPtr<FJsonValue>> Out;
+	for (int32 i = Skip; i < Picked.Num(); ++i)
+	{
+		Out.Add(Str(Picked[i]));
+	}
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("log_file"), Path);
+	R->SetNumberField(TEXT("returned"), Out.Num());
+	R->SetArrayField(TEXT("lines"), Out);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandleCommand(const FString& CommandType, const TSharedPtr<FJsonObject>& Params)
+{
+	if (CommandType == TEXT("pie_start")) return HandlePieStart(Params);
+	if (CommandType == TEXT("pie_stop")) return HandlePieStop(Params);
+	if (CommandType == TEXT("pie_status")) return HandlePieStatus(Params);
+	if (CommandType == TEXT("get_blueprint_compile_messages")) return HandleGetBlueprintCompileMessages(Params);
+	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown editor action command: %s"), *CommandType));
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandlePieStart(const TSharedPtr<FJsonObject>& Params)
+{
+	if (!GEditor)
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("No editor"));
+	}
+	if (GEditor->IsPlaySessionInProgress())
+	{
+		TSharedPtr<FJsonObject> R = Ok();
+		R->SetStringField(TEXT("status"), TEXT("already running or queued"));
+		return R;
+	}
+	FRequestPlaySessionParams PlayParams;
+	PlayParams.WorldType = EPlaySessionWorldType::PlayInEditor;
+	GEditor->RequestPlaySession(PlayParams);
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("status"), TEXT("play session requested; it starts on the next editor tick (poll pie_status)"));
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandlePieStop(const TSharedPtr<FJsonObject>& Params)
+{
+	if (!GEditor)
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("No editor"));
+	}
+	if (!GEditor->IsPlaySessionInProgress())
+	{
+		TSharedPtr<FJsonObject> R = Ok();
+		R->SetStringField(TEXT("status"), TEXT("not playing"));
+		return R;
+	}
+	GEditor->RequestEndPlayMap();
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("status"), TEXT("stop requested"));
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandlePieStatus(const TSharedPtr<FJsonObject>& Params)
+{
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetBoolField(TEXT("playing"), GEditor && GEditor->IsPlayingSessionInEditor());
+	R->SetBoolField(TEXT("start_queued"), GEditor && GEditor->IsPlaySessionRequestQueued());
+	R->SetStringField(TEXT("play_world"), GEditor && GEditor->PlayWorld ? GEditor->PlayWorld->GetPathName() : FString());
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandleGetBlueprintCompileMessages(const TSharedPtr<FJsonObject>& Params)
+{
+	FString Name, Path = TEXT("/Game/Blueprints/");
+	if (!Params->TryGetStringField(TEXT("blueprint_name"), Name))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'blueprint_name' parameter"));
+	}
+	Params->TryGetStringField(TEXT("blueprint_path"), Path);
+	UBlueprint* BP = FCommonUtils::FindBlueprint(Name, Path);
+	if (!BP)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint not found: %s"), *Name));
+	}
+
+	FCompilerResultsLog Results;
+	FKismetEditorUtilities::CompileBlueprint(BP, EBlueprintCompileOptions::SkipSave | EBlueprintCompileOptions::SkipGarbageCollection, &Results);
+
+	TArray<TSharedPtr<FJsonValue>> Messages;
+	for (const TSharedRef<FTokenizedMessage>& Msg : Results.Messages)
+	{
+		TSharedPtr<FJsonObject> M = MakeShared<FJsonObject>();
+		const TCHAR* Severity = TEXT("Info");
+		switch (Msg->GetSeverity())
+		{
+		case EMessageSeverity::Error: Severity = TEXT("Error"); break;
+		case EMessageSeverity::PerformanceWarning: Severity = TEXT("PerformanceWarning"); break;
+		case EMessageSeverity::Warning: Severity = TEXT("Warning"); break;
+		default: break;
+		}
+		M->SetStringField(TEXT("severity"), Severity);
+		M->SetStringField(TEXT("message"), Msg->ToText().ToString());
+		Messages.Add(MakeShared<FJsonValueObject>(M));
+	}
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("blueprint"), BP->GetPathName());
+	R->SetStringField(TEXT("note"), TEXT("Compiled in memory only; nothing was saved. The Blueprint may show as modified in the editor."));
+	R->SetNumberField(TEXT("errors"), Results.NumErrors);
+	R->SetNumberField(TEXT("warnings"), Results.NumWarnings);
+	R->SetBoolField(TEXT("up_to_date"), BP->Status == BS_UpToDate || BP->Status == BS_UpToDateWithWarnings);
+	R->SetArrayField(TEXT("messages"), Messages);
+	return R;
 }
 
 TSharedPtr<FJsonObject> FInspectCommands::HandleGetAssetProperties(const TSharedPtr<FJsonObject>& Params)

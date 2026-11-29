@@ -100,3 +100,75 @@ def register_inspect_tools(mcp: FastMCP):
         return get_unreal_client().execute_command("get_blackboard", {
             "asset_path": asset_path
         })
+
+    @mcp.tool()
+    def get_blueprint_components(
+        asset_path: str,
+        property_filter: str = "",
+        max_depth: int = 3
+    ) -> Dict[str, Any]:
+        """Read a Blueprint's components with the values that differ from their defaults:
+        components added in the Blueprint (and its Blueprint parents) plus the native components
+        on the class defaults (Mesh, Capsule, CharacterMovement...). Does not include overrides
+        that a child Blueprint makes to a parent Blueprint's added components."""
+        return get_unreal_client().execute_command("get_blueprint_components", {
+            "asset_path": asset_path,
+            "property_filter": property_filter,
+            "max_depth": max_depth
+        })
+
+    @mcp.tool()
+    def get_runtime_state(
+        actor_filter: str = "",
+        component_filter: str = "",
+        property_filter: str = "",
+        limit: int = 10,
+        max_depth: int = 3
+    ) -> Dict[str, Any]:
+        """Read LIVE values from the running Play-In-Editor world (errors if not playing).
+        actor_filter matches actor label or class name. With only actor_filter you get names,
+        classes and locations. Add property_filter (substring of a property name, e.g. 'Health')
+        to read actor properties and those of matching components; component_filter narrows
+        which components are read (e.g. 'CharacterStats')."""
+        return get_unreal_client().execute_command("get_runtime_state", {
+            "actor_filter": actor_filter,
+            "component_filter": component_filter,
+            "property_filter": property_filter,
+            "limit": limit,
+            "max_depth": max_depth
+        })
+
+    @mcp.tool()
+    def get_editor_log(lines: int = 100, contains: str = "") -> Dict[str, Any]:
+        """Tail the editor's Output Log file. contains: case-insensitive substring filter
+        (e.g. 'Error', 'LogBlueprintUserMessages', 'Automation')."""
+        return get_unreal_client().execute_command("get_editor_log", {
+            "lines": lines,
+            "contains": contains
+        })
+
+    @mcp.tool()
+    def pie_start() -> Dict[str, Any]:
+        """Start a Play-In-Editor session (changes editor state; no assets are edited or saved).
+        Starts on the next editor tick; poll pie_status."""
+        return get_unreal_client().execute_command("pie_start", {})
+
+    @mcp.tool()
+    def pie_stop() -> Dict[str, Any]:
+        """End the Play-In-Editor session."""
+        return get_unreal_client().execute_command("pie_stop", {})
+
+    @mcp.tool()
+    def pie_status() -> Dict[str, Any]:
+        """Whether a Play-In-Editor session is running or queued."""
+        return get_unreal_client().execute_command("pie_status", {})
+
+    @mcp.tool()
+    def get_blueprint_compile_messages(blueprint_name: str, blueprint_path: str) -> Dict[str, Any]:
+        """Compile a Blueprint IN MEMORY (nothing is saved) and return its errors and warnings.
+        blueprint_path is the folder, like the other Blueprint tools. The Blueprint may then show
+        as modified in the editor; do not save it unless that is intended."""
+        return get_unreal_client().execute_command("get_blueprint_compile_messages", {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path
+        })

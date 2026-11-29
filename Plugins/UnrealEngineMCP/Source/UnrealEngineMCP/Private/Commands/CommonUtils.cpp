@@ -1581,6 +1581,15 @@ UEdGraph* FCommonUtils::FindGraphByName(UBlueprint* Blueprint, const FString& Gr
 		}
 	}
 
+	// Collapsed graphs (and anything nested in them)
+	for (UEdGraph* Graph : GetAllGraphs(Blueprint))
+	{
+		if (Graph && Graph->GetName() == GraphName)
+		{
+			return Graph;
+		}
+	}
+
 	// Default: return EventGraph if name matches common aliases
 	if (GraphName.Equals(TEXT("EventGraph"), ESearchCase::IgnoreCase) ||
 		GraphName.Equals(TEXT("event_graph"), ESearchCase::IgnoreCase) ||
@@ -1592,15 +1601,29 @@ UEdGraph* FCommonUtils::FindGraphByName(UBlueprint* Blueprint, const FString& Gr
 	return nullptr;
 }
 
+static void AppendGraphWithSubGraphs(UEdGraph* Graph, TArray<UEdGraph*>& Out)
+{
+	if (!Graph || Out.Contains(Graph))
+	{
+		return;
+	}
+	Out.Add(Graph);
+	for (UEdGraph* Sub : Graph->SubGraphs)
+	{
+		AppendGraphWithSubGraphs(Sub, Out);
+	}
+}
+
 TArray<UEdGraph*> FCommonUtils::GetAllGraphs(UBlueprint* Blueprint)
 {
 	TArray<UEdGraph*> AllGraphs;
 	if (!Blueprint) return AllGraphs;
 
-	AllGraphs.Append(Blueprint->UbergraphPages);
-	AllGraphs.Append(Blueprint->FunctionGraphs);
-	AllGraphs.Append(Blueprint->MacroGraphs);
-	AllGraphs.Append(Blueprint->DelegateSignatureGraphs);
+	// Includes collapsed (composite) graphs nested under each top-level graph.
+	for (UEdGraph* G : Blueprint->UbergraphPages) AppendGraphWithSubGraphs(G, AllGraphs);
+	for (UEdGraph* G : Blueprint->FunctionGraphs) AppendGraphWithSubGraphs(G, AllGraphs);
+	for (UEdGraph* G : Blueprint->MacroGraphs) AppendGraphWithSubGraphs(G, AllGraphs);
+	for (UEdGraph* G : Blueprint->DelegateSignatureGraphs) AppendGraphWithSubGraphs(G, AllGraphs);
 
 	return AllGraphs;
 }
@@ -1622,6 +1645,14 @@ TSharedPtr<FJsonObject> FCommonUtils::GraphToJson(UEdGraph* Graph)
 		else if (Blueprint->FunctionGraphs.Contains(Graph)) GraphType = TEXT("Function");
 		else if (Blueprint->MacroGraphs.Contains(Graph)) GraphType = TEXT("Macro");
 		else if (Blueprint->DelegateSignatureGraphs.Contains(Graph)) GraphType = TEXT("Delegate");
+		else if (Graph->GetOuter() && Graph->GetOuter()->IsA<UEdGraphNode>()) GraphType = TEXT("Collapsed");
+	}
+	if (UEdGraphNode* OwnerNode = Cast<UEdGraphNode>(Graph->GetOuter()))
+	{
+		if (UEdGraph* Parent = OwnerNode->GetGraph())
+		{
+			GraphObj->SetStringField(TEXT("parent_graph"), Parent->GetName());
+		}
 	}
 	GraphObj->SetStringField(TEXT("type"), GraphType);
 	GraphObj->SetNumberField(TEXT("node_count"), Graph->Nodes.Num());

@@ -28,4 +28,24 @@ private:
 	TSharedPtr<FJsonObject> HandleGetWorldSettings(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetBehaviorTree(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetBlackboard(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetBlueprintComponents(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetRuntimeState(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetEditorLog(const TSharedPtr<FJsonObject>& Params);
+};
+
+/**
+ * Editor actions that change editor STATE but never save or edit assets:
+ *  - pie_start / pie_stop / pie_status : control Play In Editor
+ *  - get_blueprint_compile_messages    : compile a Blueprint in memory (no save) and return its messages
+ */
+class UNREALENGINEMCP_API FEditorActionCommands
+{
+public:
+	TSharedPtr<FJsonObject> HandleCommand(const FString& CommandType, const TSharedPtr<FJsonObject>& Params);
+
+private:
+	TSharedPtr<FJsonObject> HandlePieStart(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandlePieStop(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandlePieStatus(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetBlueprintCompileMessages(const TSharedPtr<FJsonObject>& Params);
 };

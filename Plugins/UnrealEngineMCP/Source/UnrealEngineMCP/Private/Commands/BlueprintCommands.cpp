@@ -61,6 +61,8 @@
 #include "K2Node_GetClassDefaults.h"
 #include "K2Node_ConstructObjectFromClass.h"
 #include "K2Node_MacroInstance.h"
+#include "K2Node_Composite.h"
+#include "Kismet2/BlueprintEditorUtils.h"
 #include "K2Node_MakeArray.h"
 #include "K2Node_CommutativeAssociativeBinaryOperator.h"
 #include "Engine/DataTable.h"
@@ -2551,6 +2553,26 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleListBlueprintNodes(const TShar
 		NodeObj->SetStringField(TEXT("node_class"), Node->GetClass()->GetName());
 		NodeObj->SetNumberField(TEXT("pos_x"), Node->NodePosX);
 		NodeObj->SetNumberField(TEXT("pos_y"), Node->NodePosY);
+
+		// Where the contents of a collapsed graph / macro live (read them with list_blueprint_nodes graph_name)
+		if (const UK2Node_Composite* CompositeNode = Cast<UK2Node_Composite>(Node))
+		{
+			if (CompositeNode->BoundGraph)
+			{
+				NodeObj->SetStringField(TEXT("subgraph"), CompositeNode->BoundGraph->GetName());
+			}
+		}
+		else if (const UK2Node_MacroInstance* MacroInstance = Cast<UK2Node_MacroInstance>(Node))
+		{
+			if (UEdGraph* MacroGraph = MacroInstance->GetMacroGraph())
+			{
+				NodeObj->SetStringField(TEXT("macro_graph"), MacroGraph->GetName());
+				if (UBlueprint* MacroBP = FBlueprintEditorUtils::FindBlueprintForGraph(MacroGraph))
+				{
+					NodeObj->SetStringField(TEXT("macro_blueprint"), MacroBP->GetPathName());
+				}
+			}
+		}
 
 		TArray<TSharedPtr<FJsonValue>> PinsArray;
 		for (UEdGraphPin* Pin : Node->Pins)

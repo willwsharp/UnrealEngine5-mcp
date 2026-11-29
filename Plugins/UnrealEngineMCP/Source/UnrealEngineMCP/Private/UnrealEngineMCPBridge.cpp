@@ -33,6 +33,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	BlueprintCommandHandler = MakeShared<FBlueprintCommands>();
 	PCGCommandHandler = MakeShared<FPCGCommands>();
 	InspectCommandHandler = MakeShared<FInspectCommands>();
+	EditorActionHandler = MakeShared<FEditorActionCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -42,6 +43,7 @@ UUnrealEngineMCPBridge::~UUnrealEngineMCPBridge()
 	BlueprintCommandHandler.Reset();
 	PCGCommandHandler.Reset();
 	InspectCommandHandler.Reset();
+	EditorActionHandler.Reset();
 	PythonExecutorHandler.Reset();
 }
 
@@ -243,9 +245,20 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("find_blueprint_usages") ||
 					 CommandType == TEXT("get_world_settings") ||
 					 CommandType == TEXT("get_behavior_tree") ||
-					 CommandType == TEXT("get_blackboard"))
+					 CommandType == TEXT("get_blackboard") ||
+					 CommandType == TEXT("get_blueprint_components") ||
+					 CommandType == TEXT("get_runtime_state") ||
+					 CommandType == TEXT("get_editor_log"))
 			{
 				ResultJson = InspectCommandHandler->HandleCommand(CommandType, Params);
+			}
+			// Editor-state actions (PIE control, in-memory compile); never save or edit assets
+			else if (CommandType == TEXT("pie_start") ||
+					 CommandType == TEXT("pie_stop") ||
+					 CommandType == TEXT("pie_status") ||
+					 CommandType == TEXT("get_blueprint_compile_messages"))
+			{
+				ResultJson = EditorActionHandler->HandleCommand(CommandType, Params);
 			}
 			else if (CommandType == TEXT("create_pcg_graph") ||
 				 CommandType == TEXT("analyze_pcg_graph") ||
