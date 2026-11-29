@@ -28,6 +28,11 @@
 #include "Components/ActorComponent.h"
 #include "GenericPlatform/GenericPlatformOutputDevices.h"
 #include "Kismet2/CompilerResultsLog.h"
+#include "UObject/SavePackage.h"
+#include "Misc/PackageName.h"
+#include "Misc/App.h"
+#include "HAL/PlatformFileManager.h"
+#include "GenericPlatform/GenericPlatformFile.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Logging/TokenizedMessage.h"
 #include "Misc/Paths.h"
@@ -623,6 +628,8 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandleCommand(const FString& Comm
 	if (CommandType == TEXT("pie_stop")) return HandlePieStop(Params);
 	if (CommandType == TEXT("pie_status")) return HandlePieStatus(Params);
 	if (CommandType == TEXT("get_blueprint_compile_messages")) return HandleGetBlueprintCompileMessages(Params);
+	if (CommandType == TEXT("save_asset")) return HandleSaveAsset(Params);
+	if (CommandType == TEXT("editor_quit")) return HandleEditorQuit(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown editor action command: %s"), *CommandType));
 }
 
@@ -637,6 +644,31 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandlePieStart(const TSharedPtr<F
 		TSharedPtr<FJsonObject> R = Ok();
 		R->SetStringField(TEXT("status"), TEXT("already running or queued"));
 		return R;
+	}
+	// The normal editor shows a modal "Blueprint Compilation Errors" dialog when Blueprints have errors, which freezes
+	// the editor (and this bridge) until someone clicks it. A headless (-unattended) editor answers it automatically.
+	bool bIgnoreCompileErrors = false;
+	Params->TryGetBoolField(TEXT("ignore_compile_errors"), bIgnoreCompileErrors);
+	if (!bIgnoreCompileErrors && !FApp::IsUnattended())
+	{
+		TArray<FString> Broken;
+		for (TObjectIterator<UBlueprint> It; It; ++It)
+		{
+			const UBlueprint* BP = *It;
+			if (BP->Status == BS_Error && !BP->HasAnyFlags(RF_Transient | RF_ClassDefaultObject)
+				&& BP->GetOutermost()->GetName().StartsWith(TEXT("/Game/")))
+			{
+				Broken.Add(BP->GetName());
+			}
+		}
+		if (Broken.Num() > 0)
+		{
+			Broken.Sort();
+			FString List = FString::Join(TArray<FString>(Broken.GetData(), FMath::Min(Broken.Num(), 8)), TEXT(", "));
+			return FCommonUtils::CreateErrorResponse(FString::Printf(
+				TEXT("Not starting: %d Blueprint(s) have compile errors (%s%s) and the editor would show a modal dialog that freezes it. Fix them, run play tests in a headless editor, or pass ignore_compile_errors=true."),
+				Broken.Num(), *List, Broken.Num() > 8 ? TEXT(", ...") : TEXT("")));
+		}
 	}
 	FRequestPlaySessionParams PlayParams;
 	PlayParams.WorldType = EPlaySessionWorldType::PlayInEditor;
@@ -661,6 +693,80 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandlePieStop(const TSharedPtr<FJ
 	GEditor->RequestEndPlayMap();
 	TSharedPtr<FJsonObject> R = Ok();
 	R->SetStringField(TEXT("status"), TEXT("stop requested"));
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandleSaveAsset(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	if (GEditor && GEditor->IsPlaySessionInProgress())
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Stop the play session before saving (pie_stop)."));
+	}
+	UObject* Asset = LoadAnyAsset(AssetPath);
+	if (!Asset)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Asset not found: %s"), *AssetPath));
+	}
+	UPackage* Package = Asset->GetOutermost();
+	const FString PackageName = Package->GetName();
+	if (!PackageName.StartsWith(TEXT("/Game/")))
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Only /Game assets can be saved, not %s"), *PackageName));
+	}
+	const bool bWasDirty = Package->IsDirty();
+	const FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+	if (PlatformFile.FileExists(*File) && PlatformFile.IsReadOnly(*File))
+	{
+		PlatformFile.SetReadOnly(*File, false);
+	}
+	FSavePackageArgs SaveArgs;
+	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+	SaveArgs.SaveFlags = SAVE_NoError;
+	const bool bSaved = UPackage::SavePackage(Package, Asset, *File, SaveArgs);
+	if (!bSaved)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Saving %s failed (see the editor log)"), *PackageName));
+	}
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("package"), PackageName);
+	R->SetStringField(TEXT("file"), File);
+	R->SetBoolField(TEXT("was_dirty"), bWasDirty);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandleEditorQuit(const TSharedPtr<FJsonObject>& Params)
+{
+	bool bForce = false;
+	Params->TryGetBoolField(TEXT("force"), bForce);
+	if (!bForce)
+	{
+		TArray<FString> Dirty;
+		for (TObjectIterator<UPackage> It; It; ++It)
+		{
+			const UPackage* Package = *It;
+			if (Package->IsDirty() && Package->GetName().StartsWith(TEXT("/Game/")))
+			{
+				Dirty.Add(Package->GetName());
+			}
+		}
+		if (Dirty.Num() > 0)
+		{
+			Dirty.Sort();
+			FString List = FString::Join(TArray<FString>(Dirty.GetData(), FMath::Min(Dirty.Num(), 8)), TEXT(", "));
+			return FCommonUtils::CreateErrorResponse(FString::Printf(
+				TEXT("Not quitting: %d /Game package(s) are unsaved (%s%s). Save them (save_asset) or pass force=true to discard."),
+				Dirty.Num(), *List, Dirty.Num() > 8 ? TEXT(", ...") : TEXT("")));
+		}
+	}
+	FPlatformMisc::RequestExit(false);
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("status"), TEXT("exit requested"));
 	return R;
 }
 

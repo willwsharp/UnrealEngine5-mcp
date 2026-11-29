@@ -148,10 +148,14 @@ def register_inspect_tools(mcp: FastMCP):
         })
 
     @mcp.tool()
-    def pie_start() -> Dict[str, Any]:
+    def pie_start(ignore_compile_errors: bool = False) -> Dict[str, Any]:
         """Start a Play-In-Editor session (changes editor state; no assets are edited or saved).
-        Starts on the next editor tick; poll pie_status."""
-        return get_unreal_client().execute_command("pie_start", {})
+        Starts on the next editor tick; poll pie_status. In the normal (windowed) editor this refuses
+        while any /Game Blueprint has compile errors, because Unreal would show a modal dialog that freezes
+        the editor; use a headless editor for play tests, fix the errors, or pass ignore_compile_errors=True."""
+        return get_unreal_client().execute_command("pie_start", {
+            "ignore_compile_errors": ignore_compile_errors
+        })
 
     @mcp.tool()
     def pie_stop() -> Dict[str, Any]:
@@ -162,6 +166,19 @@ def register_inspect_tools(mcp: FastMCP):
     def pie_status() -> Dict[str, Any]:
         """Whether a Play-In-Editor session is running or queued."""
         return get_unreal_client().execute_command("pie_status", {})
+
+    @mcp.tool()
+    def save_asset(asset_path: str) -> Dict[str, Any]:
+        """Save ONE /Game asset to disk (e.g. a Blueprint after editing it through the other tools).
+        asset_path: /Game/Folder/AssetName (the .Name suffix is optional). Nothing else is saved.
+        Refuses during a play session. Saved files then show as modified in version control."""
+        return get_unreal_client().execute_command("save_asset", {"asset_path": asset_path})
+
+    @mcp.tool()
+    def editor_quit(force: bool = False) -> Dict[str, Any]:
+        """Exit the editor (a headless editor has no window to close). Refuses while /Game packages are
+        unsaved unless force=True, which discards those changes."""
+        return get_unreal_client().execute_command("editor_quit", {"force": force})
 
     @mcp.tool()
     def get_blueprint_compile_messages(blueprint_name: str, blueprint_path: str) -> Dict[str, Any]:
