@@ -95,6 +95,20 @@ def register_inspect_tools(mcp: FastMCP):
         })
 
     @mcp.tool()
+    def inspect_command(command: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
+        """Run any READ-ONLY plugin command by name, including ones added to the Unreal plugin after this
+        server started (so new inspect commands work without a Python change or reconnecting the session).
+        Only commands starting with get_, list_, find_ or search_ are accepted; anything else is refused.
+        params is the command's JSON parameters, e.g. {"asset_path": "/Game/Niagara/Beams/NS_WindBeam"}."""
+        if not command.startswith(("get_", "list_", "find_", "search_")):
+            return {
+                "status": "error",
+                "error": "inspect_command only runs read-only commands (get_, list_, find_, search_). "
+                         "Use the dedicated tool for '%s'." % command
+            }
+        return get_unreal_client().execute_command(command, params or {})
+
+    @mcp.tool()
     def get_niagara_system(asset_path: str, max_depth: int = 3) -> Dict[str, Any]:
         """Read a NiagaraSystem: for each emitter its name, enabled flag, sim target, renderers (with
         changed properties) and the module stack per group (spawn/update/...) with each module's
