@@ -8,6 +8,8 @@
 #include "Commands/AssetEditCommands.h"
 #include "Commands/GenericCommands.h"
 #include "Commands/BehaviorTreeCommands.h"
+#include "Commands/AssetManageCommands.h"
+#include "Commands/MaterialGraphCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -42,6 +44,8 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	AssetEditHandler = MakeShared<FAssetEditCommands>();
 	GenericCommandHandler = MakeShared<FGenericCommands>();
 	BehaviorTreeCommandHandler = MakeShared<FBehaviorTreeCommands>();
+	AssetManageHandler = MakeShared<FAssetManageCommands>();
+	MaterialGraphHandler = MakeShared<FMaterialGraphCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -299,6 +303,27 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("remove_bt_node"))
 			{
 				ResultJson = BehaviorTreeCommandHandler->HandleCommand(CommandType, Params);
+			}
+			// Asset management (duplicate in memory; rename and delete touch disk and need apply=true)
+			else if (CommandType == TEXT("duplicate_asset") ||
+					 CommandType == TEXT("rename_asset") ||
+					 CommandType == TEXT("move_asset") ||
+					 CommandType == TEXT("delete_asset"))
+			{
+				ResultJson = AssetManageHandler->HandleCommand(CommandType, Params);
+			}
+			// Material graph read and edit (in memory, undoable, never saved)
+			else if (CommandType == TEXT("get_material_graph") ||
+					 CommandType == TEXT("add_material_expression") ||
+					 CommandType == TEXT("delete_material_expression") ||
+					 CommandType == TEXT("set_material_expression_property") ||
+					 CommandType == TEXT("connect_material_expressions") ||
+					 CommandType == TEXT("connect_material_property") ||
+					 CommandType == TEXT("recompile_material") ||
+					 CommandType == TEXT("set_material_instance_parent") ||
+					 CommandType == TEXT("set_material_instance_parameter"))
+			{
+				ResultJson = MaterialGraphHandler->HandleCommand(CommandType, Params);
 			}
 			// General-purpose reflection commands (create any asset, call any reflected function)
 			else if (CommandType == TEXT("create_asset") ||

@@ -17,6 +17,8 @@ from MCP_Server.tools import (
     register_asset_edit_tools,
     register_generic_tools,
     register_behavior_tree_tools,
+    register_asset_manage_tools,
+    register_material_graph_tools,
     register_rag_tool
 )
 from MCP_Server.unreal_client import get_unreal_client
@@ -99,6 +101,12 @@ def main():
 
     print("  - Registering behavior tree edit tools...", file=sys.stderr)
     register_behavior_tree_tools(mcp)
+
+    print("  - Registering asset management tools...", file=sys.stderr)
+    register_asset_manage_tools(mcp)
+
+    print("  - Registering material graph tools...", file=sys.stderr)
+    register_material_graph_tools(mcp)
 
     print("  - Registering PCG tools...", file=sys.stderr)
     register_pcg_tools(mcp)

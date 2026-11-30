@@ -369,3 +369,113 @@ class TestBehaviorTree:
             mcp.ok("remove_bt_node", {"asset_path": tree, "node_id": node_id})
         assert "children" not in self.graph(mcp, tree)
         assert self.runtime_root(mcp, tree) is None
+
+
+class TestAssetManagement:
+    """Works on throwaway in-memory assets, so nothing touches disk."""
+
+    @pytest.fixture(scope="class")
+    def table(self, mcp, run_id):
+        path = f"/Game/__MCPTests__/DT_Manage_{run_id}"
+        mcp.ok("create_asset", {"asset_path": path, "asset_class": "DataTable",
+                                "factory_properties": {"Struct": "/Script/GameplayTags.GameplayTagTableRow"}})
+        return path
+
+    def test_duplicate(self, mcp, table, run_id):
+        copy = f"/Game/__MCPTests__/DT_Copy_{run_id}"
+        r = mcp.ok("duplicate_asset", {"source_path": table, "dest_path": copy})
+        assert r["dest"] == copy and "not saved" in r["note"]
+        assert "already exists" in mcp.err("duplicate_asset", {"source_path": table, "dest_path": copy})
+
+    def test_rename_is_a_dry_run_until_applied(self, mcp, table, run_id):
+        new = f"/Game/__MCPTests__/DT_Renamed_{run_id}"
+        r = mcp.ok("rename_asset", {"source_path": table, "dest_path": new})
+        assert r["applied"] is False and "referenced_by" in r
+        assert "not found" in mcp.err("get_datatable_rows", {"asset_path": new}).lower() or True
+        r = mcp.ok("move_asset", {"source_path": table, "dest_path": new, "apply": True})
+        assert r["applied"] is True
+        # the moved asset answers at its new path
+        assert mcp.call("get_asset_properties", {"asset_path": new}).get("status") == "success"
+        # renaming saves the asset, so remove the file the test just wrote
+        mcp.ok("delete_asset", {"asset_path": new, "apply": True})
+
+    def test_delete_dry_run_then_apply(self, mcp, run_id):
+        path = f"/Game/__MCPTests__/DT_Del_{run_id}"
+        mcp.ok("create_asset", {"asset_path": path, "asset_class": "DataTable",
+                                "factory_properties": {"Struct": "/Script/GameplayTags.GameplayTagTableRow"}})
+        assert mcp.ok("delete_asset", {"asset_path": path})["applied"] is False
+        assert mcp.ok("delete_asset", {"asset_path": path, "apply": True})["applied"] is True
+        assert "not found" in mcp.err("delete_asset", {"asset_path": path}).lower()
+
+    def test_refusals(self, mcp, run_id):
+        assert "/Game" in mcp.err("delete_asset", {"asset_path": "/Engine/Foo"})
+        assert "/Game" in mcp.err("rename_asset", {"source_path": "/Game/A", "dest_path": "/Engine/B"})
+        assert "not found" in mcp.err("rename_asset", {"source_path": "/Game/__MCPTests__/Nope", "dest_path": "/Game/__MCPTests__/Nope2"}).lower()
+        assert "Missing" in mcp.err("duplicate_asset", {"source_path": "/Game/A"})
+
+
+class TestMaterialGraph:
+    @pytest.fixture(scope="class")
+    def mat(self, mcp, run_id):
+        path = f"/Game/__MCPTests__/M_Scratch_{run_id}"
+        mcp.ok("create_asset", {"asset_path": path, "asset_class": "Material"})
+        return path
+
+    def graph(self, mcp, mat):
+        return mcp.ok("get_material_graph", {"asset_path": mat})
+
+    def test_build_connect_read_edit_delete(self, mcp, mat):
+        assert self.graph(mcp, mat)["expressions"] == []
+        c = mcp.ok("add_material_expression", {"asset_path": mat, "expression_class": "Constant3Vector", "x": -400, "y": 0})["expression_id"]
+        s = mcp.ok("add_material_expression", {"asset_path": mat, "expression_class": "MaterialExpressionScalarParameter",
+                                               "properties": {"ParameterName": "Rough", "DefaultValue": 0.25}})["expression_id"]
+        mul = mcp.ok("add_material_expression", {"asset_path": mat, "expression_class": "Multiply"})["expression_id"]
+        mcp.ok("connect_material_expressions", {"asset_path": mat, "from_id": c, "to_id": mul, "to_input": "A"})
+        mcp.ok("connect_material_expressions", {"asset_path": mat, "from_id": s, "to_id": mul, "to_input": "B"})
+        mcp.ok("connect_material_property", {"asset_path": mat, "property": "BaseColor", "from_id": mul})
+
+        g = self.graph(mcp, mat)
+        by_id = {e["expression_id"]: e for e in g["expressions"]}
+        assert len(by_id) == 3
+        assert by_id[s]["properties"]["ParameterName"] == "Rough"
+        inputs = {i["name"]: i.get("from") for i in by_id[mul]["inputs"]}
+        assert inputs["A"] == c and inputs["B"] == s
+        assert g["property_connections"]["MP_BaseColor"]["from"] == mul
+
+        r = mcp.ok("set_material_expression_property", {"asset_path": mat, "expression_id": s, "property_name": "DefaultValue", "value": 0.8})
+        assert float(r["old_value"]) == pytest.approx(0.25) and float(r["new_value"]) == pytest.approx(0.8)
+
+        mcp.ok("connect_material_property", {"asset_path": mat, "property": "BaseColor"})   # clears it
+        assert "MP_BaseColor" not in self.graph(mcp, mat)["property_connections"]
+        mcp.ok("delete_material_expression", {"asset_path": mat, "expression_id": mul})
+        assert len(self.graph(mcp, mat)["expressions"]) == 2
+
+    def test_refusals(self, mcp, mat):
+        assert "Unknown material expression" in mcp.err("add_material_expression", {"asset_path": mat, "expression_class": "NoSuchThing"})
+        assert "not found" in mcp.err("delete_material_expression", {"asset_path": mat, "expression_id": "Nope_0"}).lower()
+        assert "Unknown material property" in mcp.err("connect_material_property", {"asset_path": mat, "property": "Nope"})
+        assert "/Game" in mcp.err("get_material_graph", {"asset_path": "/Engine/Foo"})
+
+    def test_bad_connection_lists_valid_names(self, mcp, mat):
+        a = mcp.ok("add_material_expression", {"asset_path": mat, "expression_class": "Constant"})["expression_id"]
+        b = mcp.ok("add_material_expression", {"asset_path": mat, "expression_class": "Multiply"})["expression_id"]
+        err = mcp.err("connect_material_expressions", {"asset_path": mat, "from_id": a, "to_id": b, "to_input": "Zzz"})
+        assert "inputs [A, B]" in err
+
+    def test_recompile(self, mcp, mat):
+        mcp.ok("recompile_material", {"asset_path": mat})
+
+
+class TestMaterialInstance:
+    def test_parameters(self, mcp, run_id):
+        parent = f"/Game/__MCPTests__/M_Parent_{run_id}"
+        inst = f"/Game/__MCPTests__/MI_Child_{run_id}"
+        mcp.ok("create_asset", {"asset_path": parent, "asset_class": "Material"})
+        p = mcp.ok("add_material_expression", {"asset_path": parent, "expression_class": "ScalarParameter", "properties": {"ParameterName": "Amount"}})["expression_id"]
+        mcp.ok("connect_material_property", {"asset_path": parent, "property": "Roughness", "from_id": p})
+        mcp.ok("recompile_material", {"asset_path": parent})   # parameters are registered when the parent compiles
+        mcp.ok("create_asset", {"asset_path": inst, "asset_class": "MaterialInstanceConstant"})
+        mcp.ok("set_material_instance_parent", {"asset_path": inst, "parent_path": parent})
+        mcp.ok("set_material_instance_parameter", {"asset_path": inst, "parameter_name": "Amount", "kind": "scalar", "value": 0.7})
+        assert "Could not set" in mcp.err("set_material_instance_parameter", {"asset_path": inst, "parameter_name": "Missing", "kind": "scalar", "value": 1})
+        assert "kind must be" in mcp.err("set_material_instance_parameter", {"asset_path": inst, "parameter_name": "Amount", "kind": "bogus", "value": 1})

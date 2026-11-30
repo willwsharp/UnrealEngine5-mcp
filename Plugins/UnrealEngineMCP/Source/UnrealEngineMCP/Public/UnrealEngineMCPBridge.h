@@ -20,6 +20,8 @@ class FWidgetCommands;
 class FAssetEditCommands;
 class FGenericCommands;
 class FBehaviorTreeCommands;
+class FAssetManageCommands;
+class FMaterialGraphCommands;
 class FPythonExecutor;
 
 // Command request structure
@@ -106,6 +108,8 @@ private:
 	TSharedPtr<FAssetEditCommands> AssetEditHandler;
 	TSharedPtr<FGenericCommands> GenericCommandHandler;
 	TSharedPtr<FBehaviorTreeCommands> BehaviorTreeCommandHandler;
+	TSharedPtr<FAssetManageCommands> AssetManageHandler;
+	TSharedPtr<FMaterialGraphCommands> MaterialGraphHandler;
 	TSharedPtr<FPythonExecutor> PythonExecutorHandler;
 
 	// Command queues (thread-safe)

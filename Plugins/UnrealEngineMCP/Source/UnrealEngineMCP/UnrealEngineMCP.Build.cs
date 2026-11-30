@@ -51,6 +51,7 @@ public class UnrealEngineMCP : ModuleRules
 				"AIModule",
 				"AIGraph",
 				"BehaviorTreeEditor",
+				"MaterialEditor",
 				"EngineSettings",
 				// Animation graph and Niagara inspection
 				"AnimGraph",
