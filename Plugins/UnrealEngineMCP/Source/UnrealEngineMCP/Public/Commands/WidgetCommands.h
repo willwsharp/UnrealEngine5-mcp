@@ -21,4 +21,5 @@ private:
 	TSharedPtr<FJsonObject> HandleSetWidgetProperty(const TSharedPtr<FJsonObject>& Params, bool bSlot);
 	TSharedPtr<FJsonObject> HandleAddWidget(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleRemoveWidget(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleMoveWidget(const TSharedPtr<FJsonObject>& Params);
 };

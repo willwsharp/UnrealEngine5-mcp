@@ -142,6 +142,30 @@ def register_inspect_tools(mcp: FastMCP):
         })
 
     @mcp.tool()
+    def get_asset_references(
+        asset_path: str,
+        direction: str = "both",
+        include_engine: bool = False,
+        limit: int = 200
+    ) -> Dict[str, Any]:
+        """List what references an asset (referenced_by) and what it references (uses), by package, with the
+        asset class and whether the link is hard (loads with it) or soft. direction: both, referencers or
+        dependencies. Reads the on-disk asset registry, so unsaved edits are not reflected."""
+        return get_unreal_client().execute_command("get_asset_references", {
+            "asset_path": asset_path,
+            "direction": direction,
+            "include_engine": include_engine,
+            "limit": limit
+        })
+
+    @mcp.tool()
+    def get_anim_asset(asset_path: str) -> Dict[str, Any]:
+        """Read an animation asset: AnimSequence/Montage notifies (name, time, duration, class); Montage
+        slots with their segments, sections and blend times; BlendSpace/AimOffset axes (name, min, max, grid)
+        and samples (animation and position)."""
+        return get_unreal_client().execute_command("get_anim_asset", {"asset_path": asset_path})
+
+    @mcp.tool()
     def get_widget_tree(
         asset_path: str,
         detail: bool = False,

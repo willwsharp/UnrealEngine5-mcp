@@ -1,5 +1,6 @@
 #include "Commands/WidgetCommands.h"
 #include "Commands/CommonUtils.h"
+#include "Commands/PropertyWriter.h"
 
 #include "Components/PanelSlot.h"
 #include "Components/PanelWidget.h"
@@ -54,9 +55,7 @@ namespace
 		return (Class && Class->IsChildOf(UWidget::StaticClass()) && !Class->HasAnyClassFlags(CLASS_Abstract)) ? Class : nullptr;
 	}
 
-	// Sets a property. FText takes a JSON string; structs (Padding, Margin, Vector2D, ...) take a JSON object such as
-	// {"Left":4,"Top":4,"Right":4,"Bottom":4} or an Unreal text form "(Left=4,Top=4,Right=4,Bottom=4)".
-	// Everything else goes through the shared helper that the other Blueprint commands use.
+	// Sets a widget or slot property through the shared writer (text, structs, enums, gameplay tags, asset references).
 	bool SetWidgetProperty(UObject* Target, const FString& PropertyName, const TSharedPtr<FJsonValue>& Value, FString& OutError)
 	{
 		FProperty* Prop = Target->GetClass()->FindPropertyByName(FName(*PropertyName));
@@ -65,44 +64,7 @@ namespace
 			OutError = FString::Printf(TEXT("%s has no property '%s'"), *Target->GetClass()->GetName(), *PropertyName);
 			return false;
 		}
-		void* Addr = Prop->ContainerPtrToValuePtr<void>(Target);
-		if (FTextProperty* TextProp = CastField<FTextProperty>(Prop))
-		{
-			FString S;
-			if (!Value.IsValid() || !Value->TryGetString(S))
-			{
-				OutError = TEXT("A text property needs a JSON string value");
-				return false;
-			}
-			TextProp->SetPropertyValue(Addr, FText::FromString(S));
-			return true;
-		}
-		if (FStructProperty* StructProp = CastField<FStructProperty>(Prop))
-		{
-			const TSharedPtr<FJsonObject>* Obj = nullptr;
-			if (Value.IsValid() && Value->TryGetObject(Obj) && Obj && Obj->IsValid())
-			{
-				if (!FJsonObjectConverter::JsonObjectToUStruct(Obj->ToSharedRef(), StructProp->Struct, Addr, 0, 0))
-				{
-					OutError = FString::Printf(TEXT("Could not read the JSON object as %s"), *StructProp->Struct->GetName());
-					return false;
-				}
-				return true;
-			}
-			FString S;
-			if (Value.IsValid() && Value->TryGetString(S))
-			{
-				if (!StructProp->ImportText_Direct(*S, Addr, Target, PPF_None))
-				{
-					OutError = FString::Printf(TEXT("Could not read '%s' as %s"), *S, *StructProp->Struct->GetName());
-					return false;
-				}
-				return true;
-			}
-			OutError = FString::Printf(TEXT("%s needs a JSON object or a text form like (X=1,Y=2)"), *StructProp->Struct->GetName());
-			return false;
-		}
-		return FCommonUtils::SetObjectProperty(Target, PropertyName, Value, OutError);
+		return FPropertyWriter::SetFromJson(Prop, Prop->ContainerPtrToValuePtr<void>(Target), Target, Value, OutError);
 	}
 
 	FString ExportProperty(const UObject* Object, const FString& PropertyName)
@@ -123,6 +85,7 @@ TSharedPtr<FJsonObject> FWidgetCommands::HandleCommand(const FString& CommandTyp
 	if (CommandType == TEXT("set_widget_slot_property")) return HandleSetWidgetProperty(Params, true);
 	if (CommandType == TEXT("add_widget")) return HandleAddWidget(Params);
 	if (CommandType == TEXT("remove_widget")) return HandleRemoveWidget(Params);
+	if (CommandType == TEXT("move_widget")) return HandleMoveWidget(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown widget command: %s"), *CommandType));
 }
 
@@ -289,5 +252,59 @@ TSharedPtr<FJsonObject> FWidgetCommands::HandleRemoveWidget(const TSharedPtr<FJs
 	TSharedPtr<FJsonObject> R = MakeShared<FJsonObject>();
 	R->SetBoolField(TEXT("success"), true);
 	R->SetStringField(TEXT("removed"), WidgetName);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FWidgetCommands::HandleMoveWidget(const TSharedPtr<FJsonObject>& Params)
+{
+	FString Error;
+	UWidgetBlueprint* WidgetBP = LoadWidgetBlueprint(Params, Error);
+	if (!WidgetBP) { return FCommonUtils::CreateErrorResponse(Error); }
+
+	FString WidgetName, NewParentName;
+	if (!Params->TryGetStringField(TEXT("widget_name"), WidgetName)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'widget_name' parameter")); }
+	if (!Params->TryGetStringField(TEXT("new_parent_name"), NewParentName)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'new_parent_name' parameter")); }
+	double IndexD = -1;
+	Params->TryGetNumberField(TEXT("index"), IndexD);
+	const int32 Index = static_cast<int32>(IndexD);
+
+	UWidgetTree* Tree = WidgetBP->WidgetTree;
+	UWidget* Widget = Tree->FindWidget(FName(*WidgetName));
+	if (!Widget) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Widget not found: %s"), *WidgetName)); }
+	if (Widget == Tree->RootWidget) { return FCommonUtils::CreateErrorResponse(TEXT("Refusing to move the root widget")); }
+	UPanelWidget* NewParent = Cast<UPanelWidget>(Tree->FindWidget(FName(*NewParentName)));
+	if (!NewParent) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("New parent not found, or it is not a panel: %s"), *NewParentName)); }
+
+	// A widget cannot move into itself or into one of its own descendants.
+	for (const UWidget* Cursor = NewParent; Cursor; Cursor = Cursor->GetParent())
+	{
+		if (Cursor == Widget) { return FCommonUtils::CreateErrorResponse(TEXT("A widget cannot be moved into itself or its own children")); }
+	}
+	UPanelWidget* OldParent = Widget->GetParent();
+	if (NewParent != OldParent && !NewParent->CanAddMoreChildren())
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("%s cannot take more children"), *NewParentName));
+	}
+
+	const FScopedTransaction Transaction(FText::FromString(TEXT("MCP move widget")));
+	WidgetBP->Modify();
+	Tree->Modify();
+	if (OldParent) { OldParent->Modify(); OldParent->RemoveChild(Widget); }
+	NewParent->Modify();
+	UPanelSlot* NewSlot = (Index >= 0 && Index <= NewParent->GetChildrenCount()) ? NewParent->InsertChildAt(Index, Widget) : NewParent->AddChild(Widget);
+	if (!NewSlot)
+	{
+		// put it back where it was so a refusal does not lose the widget
+		if (OldParent) { OldParent->AddChild(Widget); }
+		return FCommonUtils::CreateErrorResponse(TEXT("The new parent refused the widget (it was left where it was)"));
+	}
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(WidgetBP);
+
+	TSharedPtr<FJsonObject> R = MakeShared<FJsonObject>();
+	R->SetBoolField(TEXT("success"), true);
+	R->SetStringField(TEXT("widget"), WidgetName);
+	R->SetStringField(TEXT("old_parent"), OldParent ? OldParent->GetName() : FString());
+	R->SetStringField(TEXT("new_parent"), NewParentName);
+	R->SetNumberField(TEXT("index"), NewParent->GetChildIndex(Widget));
 	return R;
 }

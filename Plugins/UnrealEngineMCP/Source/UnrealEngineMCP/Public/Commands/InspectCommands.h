@@ -31,6 +31,8 @@ private:
 	TSharedPtr<FJsonObject> HandleGetBehaviorTree(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetBlackboard(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetWidgetTree(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetAssetReferences(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleGetAnimAsset(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetBlueprintComponents(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetRuntimeState(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetEditorLog(const TSharedPtr<FJsonObject>& Params);

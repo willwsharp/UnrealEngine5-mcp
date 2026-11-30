@@ -5,6 +5,7 @@
 #include "Commands/PCGCommands.h"
 #include "Commands/InspectCommands.h"
 #include "Commands/WidgetCommands.h"
+#include "Commands/AssetEditCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -36,6 +37,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	InspectCommandHandler = MakeShared<FInspectCommands>();
 	EditorActionHandler = MakeShared<FEditorActionCommands>();
 	WidgetCommandHandler = MakeShared<FWidgetCommands>();
+	AssetEditHandler = MakeShared<FAssetEditCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -253,7 +255,9 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("get_editor_log") ||
 					 CommandType == TEXT("get_niagara_system") ||
 					 CommandType == TEXT("get_anim_state_machines") ||
-					 CommandType == TEXT("get_widget_tree"))
+					 CommandType == TEXT("get_widget_tree") ||
+					 CommandType == TEXT("get_asset_references") ||
+					 CommandType == TEXT("get_anim_asset"))
 			{
 				ResultJson = InspectCommandHandler->HandleCommand(CommandType, Params);
 			}
@@ -271,9 +275,16 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 			else if (CommandType == TEXT("set_widget_property") ||
 					 CommandType == TEXT("set_widget_slot_property") ||
 					 CommandType == TEXT("add_widget") ||
-					 CommandType == TEXT("remove_widget"))
+					 CommandType == TEXT("remove_widget") ||
+					 CommandType == TEXT("move_widget"))
 			{
 				ResultJson = WidgetCommandHandler->HandleCommand(CommandType, Params);
+			}
+			// Asset edits (data table rows, any asset property); in memory, undoable, never saved
+			else if (CommandType == TEXT("set_datatable_row") ||
+					 CommandType == TEXT("set_asset_property"))
+			{
+				ResultJson = AssetEditHandler->HandleCommand(CommandType, Params);
 			}
 			else if (CommandType == TEXT("create_pcg_graph") ||
 				 CommandType == TEXT("analyze_pcg_graph") ||

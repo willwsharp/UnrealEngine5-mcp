@@ -74,6 +74,17 @@
 #include "NiagaraNodeOutput.h"
 #include "Algo/Reverse.h"
 
+// Animation asset and asset reference inspection
+#include "Animation/AnimationAsset.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Animation/AnimTypes.h"
+#include "Animation/BlendSpace.h"
+#include "Animation/Skeleton.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
+#include "Modules/ModuleManager.h"
+
 // Widget tree inspection
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
@@ -450,6 +461,8 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleCommand(const FString& CommandTy
 	if (CommandType == TEXT("get_niagara_system")) return HandleGetNiagaraSystem(Params);
 	if (CommandType == TEXT("get_anim_state_machines")) return HandleGetAnimStateMachines(Params);
 	if (CommandType == TEXT("get_widget_tree")) return HandleGetWidgetTree(Params);
+	if (CommandType == TEXT("get_asset_references")) return HandleGetAssetReferences(Params);
+	if (CommandType == TEXT("get_anim_asset")) return HandleGetAnimAsset(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown inspect command: %s"), *CommandType));
 }
 
@@ -1661,5 +1674,170 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetWidgetTree(const TSharedPtr<F
 		Bindings.Add(MakeShared<FJsonValueObject>(BJ));
 	}
 	R->SetArrayField(TEXT("bindings"), Bindings);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetAssetReferences(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	FString Direction = TEXT("both");
+	Params->TryGetStringField(TEXT("direction"), Direction);
+	bool bIncludeEngine = false;
+	Params->TryGetBoolField(TEXT("include_engine"), bIncludeEngine);
+	const int32 Limit = GetIntParam(Params, TEXT("limit"), 200);
+
+	const FString PackageName = FPackageName::ObjectPathToPackageName(AssetPath);
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+
+	auto Collect = [&](bool bReferencers) -> TArray<TSharedPtr<FJsonValue>>
+	{
+		TArray<FAssetDependency> Found;
+		if (bReferencers)
+		{
+			Registry.GetReferencers(FAssetIdentifier(FName(*PackageName)), Found, UE::AssetRegistry::EDependencyCategory::Package);
+		}
+		else
+		{
+			Registry.GetDependencies(FAssetIdentifier(FName(*PackageName)), Found, UE::AssetRegistry::EDependencyCategory::Package);
+		}
+		TArray<TSharedPtr<FJsonValue>> Out;
+		TSet<FName> Seen;
+		for (const FAssetDependency& Dep : Found)
+		{
+			const FName Pkg = Dep.AssetId.PackageName;
+			if (Pkg.IsNone() || Seen.Contains(Pkg) || Pkg == FName(*PackageName)) { continue; }
+			const FString PkgString = Pkg.ToString();
+			if (!bIncludeEngine && !PkgString.StartsWith(TEXT("/Game"))) { continue; }
+			Seen.Add(Pkg);
+			if (Out.Num() >= Limit) { break; }
+			TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("package"), PkgString);
+			TArray<FAssetData> Assets;
+			Registry.GetAssetsByPackageName(Pkg, Assets);
+			if (Assets.Num() > 0) { J->SetStringField(TEXT("class"), Assets[0].AssetClassPath.GetAssetName().ToString()); }
+			J->SetBoolField(TEXT("hard"), EnumHasAnyFlags(Dep.Properties, UE::AssetRegistry::EDependencyProperty::Hard));
+			Out.Add(MakeShared<FJsonValueObject>(J));
+		}
+		return Out;
+	};
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("package"), PackageName);
+	if (Direction == TEXT("both") || Direction == TEXT("referencers"))
+	{
+		R->SetArrayField(TEXT("referenced_by"), Collect(true));
+	}
+	if (Direction == TEXT("both") || Direction == TEXT("dependencies"))
+	{
+		R->SetArrayField(TEXT("uses"), Collect(false));
+	}
+	return R;
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetAnimAsset(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	UAnimationAsset* Asset = Cast<UAnimationAsset>(LoadAnyAsset(AssetPath));
+	if (!Asset)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Animation asset not found: %s"), *AssetPath));
+	}
+
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("asset_path"), Asset->GetPathName());
+	R->SetStringField(TEXT("class"), Asset->GetClass()->GetName());
+	if (const USkeleton* Skeleton = Asset->GetSkeleton()) { R->SetStringField(TEXT("skeleton"), Skeleton->GetPathName()); }
+
+	if (const UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(Asset))
+	{
+		R->SetNumberField(TEXT("length"), Seq->GetPlayLength());
+		R->SetNumberField(TEXT("rate_scale"), Seq->RateScale);
+		TArray<TSharedPtr<FJsonValue>> Notifies;
+		for (const FAnimNotifyEvent& N : Seq->Notifies)
+		{
+			TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("name"), N.NotifyName.ToString());
+			J->SetNumberField(TEXT("time"), N.GetTime());
+			J->SetNumberField(TEXT("duration"), N.Duration);
+			J->SetNumberField(TEXT("track"), N.TrackIndex);
+			if (N.Notify) { J->SetStringField(TEXT("notify_class"), N.Notify->GetClass()->GetName()); }
+			if (N.NotifyStateClass) { J->SetStringField(TEXT("state_class"), N.NotifyStateClass->GetClass()->GetName()); }
+			Notifies.Add(MakeShared<FJsonValueObject>(J));
+		}
+		R->SetArrayField(TEXT("notifies"), Notifies);
+	}
+
+	if (const UAnimMontage* Montage = Cast<UAnimMontage>(Asset))
+	{
+		R->SetNumberField(TEXT("blend_in"), Montage->BlendIn.GetBlendTime());
+		R->SetNumberField(TEXT("blend_out"), Montage->BlendOut.GetBlendTime());
+		TArray<TSharedPtr<FJsonValue>> Slots;
+		for (const FSlotAnimationTrack& Track : Montage->SlotAnimTracks)
+		{
+			TSharedPtr<FJsonObject> S = MakeShared<FJsonObject>();
+			S->SetStringField(TEXT("slot"), Track.SlotName.ToString());
+			TArray<TSharedPtr<FJsonValue>> Segments;
+			for (const FAnimSegment& Seg : Track.AnimTrack.AnimSegments)
+			{
+				TSharedPtr<FJsonObject> G = MakeShared<FJsonObject>();
+				G->SetStringField(TEXT("animation"), Seg.GetAnimReference() ? Seg.GetAnimReference()->GetPathName() : FString());
+				G->SetNumberField(TEXT("start_pos"), Seg.StartPos);
+				G->SetNumberField(TEXT("anim_start"), Seg.AnimStartTime);
+				G->SetNumberField(TEXT("anim_end"), Seg.AnimEndTime);
+				G->SetNumberField(TEXT("play_rate"), Seg.AnimPlayRate);
+				G->SetNumberField(TEXT("loops"), Seg.LoopingCount);
+				Segments.Add(MakeShared<FJsonValueObject>(G));
+			}
+			S->SetArrayField(TEXT("segments"), Segments);
+			Slots.Add(MakeShared<FJsonValueObject>(S));
+		}
+		R->SetArrayField(TEXT("slots"), Slots);
+		TArray<TSharedPtr<FJsonValue>> Sections;
+		for (const FCompositeSection& Sec : Montage->CompositeSections)
+		{
+			TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("name"), Sec.SectionName.ToString());
+			J->SetNumberField(TEXT("time"), Sec.GetTime());
+			J->SetStringField(TEXT("next"), Sec.NextSectionName.ToString());
+			Sections.Add(MakeShared<FJsonValueObject>(J));
+		}
+		R->SetArrayField(TEXT("sections"), Sections);
+	}
+
+	if (const UBlendSpace* Blend = Cast<UBlendSpace>(Asset))
+	{
+		TArray<TSharedPtr<FJsonValue>> Axes;
+		for (int32 i = 0; i < 2; ++i)
+		{
+			const FBlendParameter& P = Blend->GetBlendParameter(i);
+			if (P.DisplayName.IsEmpty() && P.Min == P.Max) { continue; }
+			TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("name"), P.DisplayName);
+			J->SetNumberField(TEXT("min"), P.Min);
+			J->SetNumberField(TEXT("max"), P.Max);
+			J->SetNumberField(TEXT("grid"), P.GridNum);
+			Axes.Add(MakeShared<FJsonValueObject>(J));
+		}
+		R->SetArrayField(TEXT("axes"), Axes);
+		TArray<TSharedPtr<FJsonValue>> Samples;
+		for (const FBlendSample& S : Blend->GetBlendSamples())
+		{
+			TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+			J->SetStringField(TEXT("animation"), S.Animation ? S.Animation->GetPathName() : FString());
+			J->SetNumberField(TEXT("x"), S.SampleValue.X);
+			J->SetNumberField(TEXT("y"), S.SampleValue.Y);
+			J->SetNumberField(TEXT("rate_scale"), S.RateScale);
+			Samples.Add(MakeShared<FJsonValueObject>(J));
+		}
+		R->SetArrayField(TEXT("samples"), Samples);
+	}
 	return R;
 }

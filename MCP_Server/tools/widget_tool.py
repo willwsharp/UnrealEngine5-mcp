@@ -82,3 +82,21 @@ def register_widget_tools(mcp: FastMCP):
             "blueprint_path": blueprint_path,
             "widget_name": widget_name
         })
+
+    @mcp.tool()
+    def move_widget(
+        blueprint_name: str,
+        blueprint_path: str,
+        widget_name: str,
+        new_parent_name: str,
+        index: int = -1
+    ) -> Dict[str, Any]:
+        """Move a widget (with its children) under another panel, optionally at a position (index; -1 = end).
+        Refuses the root widget and moves into the widget's own children. Does not save."""
+        return get_unreal_client().execute_command("move_widget", {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "widget_name": widget_name,
+            "new_parent_name": new_parent_name,
+            "index": index
+        })
