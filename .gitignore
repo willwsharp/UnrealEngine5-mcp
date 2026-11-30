@@ -59,8 +59,6 @@ test_*.py
 # RAG data cache (keep only unreal.py stub)
 **/rag_system/data/*.pkl
 **/rag_system/data/*.json
-**/Rag_System/data/*.pkl
-**/Rag_System/data/*.json
 
 # Claude settings (personal)
 .claude/
