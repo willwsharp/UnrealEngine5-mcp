@@ -771,7 +771,9 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandleSaveAsset(const TSharedPtr<
 		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Only /Game assets can be saved, not %s"), *PackageName));
 	}
 	const bool bWasDirty = Package->IsDirty();
-	const FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	// A level (world) package is a .umap; saving it as .uasset leaves a stray duplicate file next to the real map.
+	const FString Extension = Asset->IsA<UWorld>() ? FPackageName::GetMapPackageExtension() : FPackageName::GetAssetPackageExtension();
+	const FString File = FPackageName::LongPackageNameToFilename(PackageName, Extension);
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 	if (PlatformFile.FileExists(*File) && PlatformFile.IsReadOnly(*File))
 	{
