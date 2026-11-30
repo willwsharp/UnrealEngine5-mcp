@@ -16,6 +16,7 @@ class FBlueprintCommands;
 class FPCGCommands;
 class FInspectCommands;
 class FEditorActionCommands;
+class FWidgetCommands;
 class FPythonExecutor;
 
 // Command request structure
@@ -98,6 +99,7 @@ private:
 	TSharedPtr<FPCGCommands> PCGCommandHandler;
 	TSharedPtr<FInspectCommands> InspectCommandHandler;
 	TSharedPtr<FEditorActionCommands> EditorActionHandler;
+	TSharedPtr<FWidgetCommands> WidgetCommandHandler;
 	TSharedPtr<FPythonExecutor> PythonExecutorHandler;
 
 	// Command queues (thread-safe)

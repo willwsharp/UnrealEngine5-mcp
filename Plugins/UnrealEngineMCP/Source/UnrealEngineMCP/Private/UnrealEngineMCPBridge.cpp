@@ -4,6 +4,7 @@
 #include "Commands/BlueprintCommands.h"
 #include "Commands/PCGCommands.h"
 #include "Commands/InspectCommands.h"
+#include "Commands/WidgetCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -34,6 +35,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	PCGCommandHandler = MakeShared<FPCGCommands>();
 	InspectCommandHandler = MakeShared<FInspectCommands>();
 	EditorActionHandler = MakeShared<FEditorActionCommands>();
+	WidgetCommandHandler = MakeShared<FWidgetCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -264,6 +266,14 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("editor_quit"))
 			{
 				ResultJson = EditorActionHandler->HandleCommand(CommandType, Params);
+			}
+			// Widget Blueprint edits (in memory, undoable, never saved)
+			else if (CommandType == TEXT("set_widget_property") ||
+					 CommandType == TEXT("set_widget_slot_property") ||
+					 CommandType == TEXT("add_widget") ||
+					 CommandType == TEXT("remove_widget"))
+			{
+				ResultJson = WidgetCommandHandler->HandleCommand(CommandType, Params);
 			}
 			else if (CommandType == TEXT("create_pcg_graph") ||
 				 CommandType == TEXT("analyze_pcg_graph") ||

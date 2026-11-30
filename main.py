@@ -13,6 +13,7 @@ from MCP_Server.tools import (
     register_blueprint_tools,
     register_pcg_tools,
     register_inspect_tools,
+    register_widget_tools,
     register_rag_tool
 )
 from MCP_Server.unreal_client import get_unreal_client
@@ -83,6 +84,9 @@ def main():
 
     print("  - Registering inspection tools (read-only)...", file=sys.stderr)
     register_inspect_tools(mcp)
+
+    print("  - Registering widget edit tools...", file=sys.stderr)
+    register_widget_tools(mcp)
 
     print("  - Registering PCG tools...", file=sys.stderr)
     register_pcg_tools(mcp)
