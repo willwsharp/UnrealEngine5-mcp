@@ -151,6 +151,18 @@ bool FPropertyWriter::SetFromJson(FProperty* Prop, void* ValuePtr, UObject* Owne
 			*static_cast<FGameplayTagContainer*>(ValuePtr) = Container;
 			return true;
 		}
+		// "Value or blackboard key" structs (FValueOrBBKey_Float, _Bool, _Name, ...) hold the literal in DefaultValue:
+		// a plain number, bool or word sets that, so {"WaitTime": 3.5} works without spelling the struct out.
+		if (FProperty* DefaultProp = StructProp->Struct->FindPropertyByName(TEXT("DefaultValue")))
+		{
+			FString AsText;
+			const bool bPlainLiteral = Value->Type == EJson::Number || Value->Type == EJson::Boolean
+				|| (Value->Type == EJson::String && Value->TryGetString(AsText) && !AsText.StartsWith(TEXT("(")));
+			if (bPlainLiteral)
+			{
+				return SetFromJson(DefaultProp, DefaultProp->ContainerPtrToValuePtr<void>(ValuePtr), Owner, Value, OutError);
+			}
+		}
 		const TSharedPtr<FJsonObject>* Obj = nullptr;
 		if (Value->TryGetObject(Obj) && Obj && Obj->IsValid())
 		{

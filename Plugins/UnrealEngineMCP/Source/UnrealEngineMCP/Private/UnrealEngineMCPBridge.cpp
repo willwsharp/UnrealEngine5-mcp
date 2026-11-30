@@ -7,6 +7,7 @@
 #include "Commands/WidgetCommands.h"
 #include "Commands/AssetEditCommands.h"
 #include "Commands/GenericCommands.h"
+#include "Commands/BehaviorTreeCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -40,6 +41,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	WidgetCommandHandler = MakeShared<FWidgetCommands>();
 	AssetEditHandler = MakeShared<FAssetEditCommands>();
 	GenericCommandHandler = MakeShared<FGenericCommands>();
+	BehaviorTreeCommandHandler = MakeShared<FBehaviorTreeCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -258,6 +260,7 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("get_niagara_system") ||
 					 CommandType == TEXT("get_anim_state_machines") ||
 					 CommandType == TEXT("get_widget_tree") ||
+					 CommandType == TEXT("get_behavior_tree_graph") ||
 					 CommandType == TEXT("get_asset_references") ||
 					 CommandType == TEXT("get_anim_asset"))
 			{
@@ -289,6 +292,13 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("set_asset_property"))
 			{
 				ResultJson = AssetEditHandler->HandleCommand(CommandType, Params);
+			}
+			// Behavior tree edits (in memory, undoable, never saved)
+			else if (CommandType == TEXT("set_bt_node_property") ||
+					 CommandType == TEXT("add_bt_node") ||
+					 CommandType == TEXT("remove_bt_node"))
+			{
+				ResultJson = BehaviorTreeCommandHandler->HandleCommand(CommandType, Params);
 			}
 			// General-purpose reflection commands (create any asset, call any reflected function)
 			else if (CommandType == TEXT("create_asset") ||

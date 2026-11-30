@@ -16,6 +16,7 @@ from MCP_Server.tools import (
     register_widget_tools,
     register_asset_edit_tools,
     register_generic_tools,
+    register_behavior_tree_tools,
     register_rag_tool
 )
 from MCP_Server.unreal_client import get_unreal_client
@@ -95,6 +96,9 @@ def main():
 
     print("  - Registering general-purpose tools (create_asset, call_function)...", file=sys.stderr)
     register_generic_tools(mcp)
+
+    print("  - Registering behavior tree edit tools...", file=sys.stderr)
+    register_behavior_tree_tools(mcp)
 
     print("  - Registering PCG tools...", file=sys.stderr)
     register_pcg_tools(mcp)

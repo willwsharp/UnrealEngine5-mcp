@@ -74,6 +74,15 @@
 #include "NiagaraNodeOutput.h"
 #include "Algo/Reverse.h"
 
+// Behavior tree editor graph inspection
+#include "BehaviorTreeGraph.h"
+#include "BehaviorTreeGraphNode.h"
+#include "BehaviorTreeGraphNode_Composite.h"
+#include "BehaviorTreeGraphNode_Decorator.h"
+#include "BehaviorTreeGraphNode_Root.h"
+#include "BehaviorTreeGraphNode_Service.h"
+#include "BehaviorTreeGraphNode_Task.h"
+
 // Animation asset and asset reference inspection
 #include "Animation/AnimationAsset.h"
 #include "Animation/AnimMontage.h"
@@ -461,6 +470,7 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleCommand(const FString& CommandTy
 	if (CommandType == TEXT("get_niagara_system")) return HandleGetNiagaraSystem(Params);
 	if (CommandType == TEXT("get_anim_state_machines")) return HandleGetAnimStateMachines(Params);
 	if (CommandType == TEXT("get_widget_tree")) return HandleGetWidgetTree(Params);
+	if (CommandType == TEXT("get_behavior_tree_graph")) return HandleGetBehaviorTreeGraph(Params);
 	if (CommandType == TEXT("get_asset_references")) return HandleGetAssetReferences(Params);
 	if (CommandType == TEXT("get_anim_asset")) return HandleGetAnimAsset(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown inspect command: %s"), *CommandType));
@@ -1674,6 +1684,101 @@ TSharedPtr<FJsonObject> FInspectCommands::HandleGetWidgetTree(const TSharedPtr<F
 		Bindings.Add(MakeShared<FJsonValueObject>(BJ));
 	}
 	R->SetArrayField(TEXT("bindings"), Bindings);
+	return R;
+}
+
+namespace
+{
+	TSharedPtr<FJsonObject> BTGraphNodeToJson(UBehaviorTreeGraphNode* Node, bool bProps, const FInspectContext& Ctx, int32 Depth)
+	{
+		TSharedPtr<FJsonObject> J = MakeShared<FJsonObject>();
+		J->SetStringField(TEXT("node_id"), Node->NodeGuid.ToString(EGuidFormats::Digits));
+		const TCHAR* Kind = TEXT("node");
+		if (Cast<UBehaviorTreeGraphNode_Root>(Node)) { Kind = TEXT("root"); }
+		else if (Cast<UBehaviorTreeGraphNode_Composite>(Node)) { Kind = TEXT("composite"); }
+		else if (Cast<UBehaviorTreeGraphNode_Task>(Node)) { Kind = TEXT("task"); }
+		else if (Cast<UBehaviorTreeGraphNode_Decorator>(Node)) { Kind = TEXT("decorator"); }
+		else if (Cast<UBehaviorTreeGraphNode_Service>(Node)) { Kind = TEXT("service"); }
+		J->SetStringField(TEXT("kind"), Kind);
+		J->SetStringField(TEXT("title"), Node->GetNodeTitle(ENodeTitleType::ListView).ToString());
+		if (Node->NodeInstance)
+		{
+			J->SetStringField(TEXT("class"), Node->NodeInstance->GetClass()->GetName());
+			if (bProps)
+			{
+				TSharedPtr<FJsonObject> Props = ObjectToJson(Node->NodeInstance, Node->NodeInstance->GetClass()->GetDefaultObject(), 3, Ctx, FString());
+				if (Props->Values.Num() > 0) { J->SetObjectField(TEXT("properties"), Props); }
+			}
+		}
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			const TArray<TObjectPtr<UBehaviorTreeGraphNode>>& Subs = Pass == 0 ? Node->Decorators : Node->Services;
+			if (Subs.Num() == 0) { continue; }
+			TArray<TSharedPtr<FJsonValue>> Arr;
+			for (UBehaviorTreeGraphNode* Sub : Subs)
+			{
+				if (Sub) { Arr.Add(MakeShared<FJsonValueObject>(BTGraphNodeToJson(Sub, bProps, Ctx, Depth - 1))); }
+			}
+			J->SetArrayField(Pass == 0 ? TEXT("decorators") : TEXT("services"), Arr);
+		}
+		if (Depth > 0)
+		{
+			// Children run left to right: the order is the nodes' X position in the graph
+			TArray<UBehaviorTreeGraphNode*> Children;
+			if (UEdGraphPin* Out = Node->GetOutputPin())
+			{
+				for (UEdGraphPin* Linked : Out->LinkedTo)
+				{
+					if (Linked && Linked->GetOwningNode()) { if (UBehaviorTreeGraphNode* C = Cast<UBehaviorTreeGraphNode>(Linked->GetOwningNode())) { Children.Add(C); } }
+				}
+			}
+			Children.Sort([](const UBehaviorTreeGraphNode& A, const UBehaviorTreeGraphNode& B) { return A.NodePosX < B.NodePosX; });
+			if (Children.Num() > 0)
+			{
+				TArray<TSharedPtr<FJsonValue>> Arr;
+				for (UBehaviorTreeGraphNode* C : Children) { Arr.Add(MakeShared<FJsonValueObject>(BTGraphNodeToJson(C, bProps, Ctx, Depth - 1))); }
+				J->SetArrayField(TEXT("children"), Arr);
+			}
+		}
+		return J;
+	}
+}
+
+TSharedPtr<FJsonObject> FInspectCommands::HandleGetBehaviorTreeGraph(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter"));
+	}
+	UBehaviorTree* Tree = Cast<UBehaviorTree>(LoadAnyAsset(AssetPath));
+	if (!Tree) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("BehaviorTree not found: %s"), *AssetPath)); }
+	UBehaviorTreeGraph* Graph = Cast<UBehaviorTreeGraph>(Tree->BTGraph);
+	if (!Graph)
+	{
+		// never opened in the editor: nothing to show yet (the first add_bt_node creates the graph)
+		TSharedPtr<FJsonObject> Empty = Ok();
+		Empty->SetStringField(TEXT("asset_path"), Tree->GetPathName());
+		Empty->SetStringField(TEXT("note"), TEXT("The tree has no editor graph yet (it was never opened in the editor); the first add_bt_node creates it."));
+		return Empty;
+	}
+	bool bProps = true;
+	Params->TryGetBoolField(TEXT("properties"), bProps);
+	const int32 Depth = GetIntParam(Params, TEXT("max_depth"), 20);
+
+	FInspectContext Ctx;
+	Ctx.Root = Tree;
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("asset_path"), Tree->GetPathName());
+	R->SetStringField(TEXT("blackboard"), Tree->BlackboardAsset ? Tree->BlackboardAsset->GetPathName() : FString());
+	for (UEdGraphNode* N : Graph->Nodes)
+	{
+		if (UBehaviorTreeGraphNode_Root* Root = Cast<UBehaviorTreeGraphNode_Root>(N))
+		{
+			R->SetObjectField(TEXT("root"), BTGraphNodeToJson(Root, bProps, Ctx, Depth));
+			break;
+		}
+	}
 	return R;
 }
 

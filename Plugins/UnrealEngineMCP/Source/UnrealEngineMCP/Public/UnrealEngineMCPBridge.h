@@ -19,6 +19,7 @@ class FEditorActionCommands;
 class FWidgetCommands;
 class FAssetEditCommands;
 class FGenericCommands;
+class FBehaviorTreeCommands;
 class FPythonExecutor;
 
 // Command request structure
@@ -104,6 +105,7 @@ private:
 	TSharedPtr<FWidgetCommands> WidgetCommandHandler;
 	TSharedPtr<FAssetEditCommands> AssetEditHandler;
 	TSharedPtr<FGenericCommands> GenericCommandHandler;
+	TSharedPtr<FBehaviorTreeCommands> BehaviorTreeCommandHandler;
 	TSharedPtr<FPythonExecutor> PythonExecutorHandler;
 
 	// Command queues (thread-safe)

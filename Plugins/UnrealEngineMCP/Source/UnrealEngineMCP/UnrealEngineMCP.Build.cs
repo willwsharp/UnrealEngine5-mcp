@@ -49,6 +49,8 @@ public class UnrealEngineMCP : ModuleRules
 				"WorldPartitionEditor",
 				// Behavior tree / blackboard inspection
 				"AIModule",
+				"AIGraph",
+				"BehaviorTreeEditor",
 				"EngineSettings",
 				// Animation graph and Niagara inspection
 				"AnimGraph",

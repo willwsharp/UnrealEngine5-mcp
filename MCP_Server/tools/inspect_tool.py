@@ -142,6 +142,22 @@ def register_inspect_tools(mcp: FastMCP):
         })
 
     @mcp.tool()
+    def get_behavior_tree_graph(
+        asset_path: str,
+        properties: bool = True,
+        max_depth: int = 20
+    ) -> Dict[str, Any]:
+        """Read a BehaviorTree from its editor graph (the source of truth), with a stable node_id on every node
+        for the bt edit tools. Each node has kind (root, composite, task, decorator, service), class, title,
+        its changed properties, and decorators / services / children (children in run order, left to right).
+        properties=False leaves out the property values for a compact view."""
+        return get_unreal_client().execute_command("get_behavior_tree_graph", {
+            "asset_path": asset_path,
+            "properties": properties,
+            "max_depth": max_depth
+        })
+
+    @mcp.tool()
     def get_asset_references(
         asset_path: str,
         direction: str = "both",
