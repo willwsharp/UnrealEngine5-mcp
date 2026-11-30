@@ -3,7 +3,7 @@ Asset edit tools. They change the asset in memory (undoable, marked modified) an
 Only /Game assets. After an edit, compile any affected Blueprint with get_blueprint_compile_messages
 and report the result; save only when the user asks (save_asset).
 """
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from mcp.server.fastmcp import FastMCP
 from ..unreal_client import get_unreal_client
 
@@ -26,6 +26,28 @@ def register_asset_edit_tools(mcp: FastMCP):
             "asset_path": asset_path,
             "row_name": row_name,
             "values": values
+        })
+
+    @mcp.tool()
+    def add_datatable_row(
+        asset_path: str,
+        row_name: str,
+        values: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """Add a NEW row to a DataTable, starting from the row struct's defaults and applying optional values
+        (same value rules as set_datatable_row; all-or-nothing). Refuses if the row exists. Does not save."""
+        return get_unreal_client().execute_command("add_datatable_row", {
+            "asset_path": asset_path,
+            "row_name": row_name,
+            "values": values or {}
+        })
+
+    @mcp.tool()
+    def remove_datatable_row(asset_path: str, row_name: str) -> Dict[str, Any]:
+        """Remove a row from a DataTable. Refuses if the row does not exist. Does not save."""
+        return get_unreal_client().execute_command("remove_datatable_row", {
+            "asset_path": asset_path,
+            "row_name": row_name
         })
 
     @mcp.tool()

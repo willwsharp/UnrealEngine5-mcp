@@ -3,6 +3,7 @@
 #include "Commands/PropertyWriter.h"
 
 #include "Engine/Blueprint.h"
+#include "DataTableEditorUtils.h"
 #include "Engine/DataTable.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/PackageName.h"
@@ -71,8 +72,89 @@ namespace
 TSharedPtr<FJsonObject> FAssetEditCommands::HandleCommand(const FString& CommandType, const TSharedPtr<FJsonObject>& Params)
 {
 	if (CommandType == TEXT("set_datatable_row")) return HandleSetDataTableRow(Params);
+	if (CommandType == TEXT("add_datatable_row")) return HandleAddDataTableRow(Params);
+	if (CommandType == TEXT("remove_datatable_row")) return HandleRemoveDataTableRow(Params);
 	if (CommandType == TEXT("set_asset_property")) return HandleSetAssetProperty(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown asset edit command: %s"), *CommandType));
+}
+
+TSharedPtr<FJsonObject> FAssetEditCommands::HandleAddDataTableRow(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath, RowName;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter")); }
+	if (!Params->TryGetStringField(TEXT("row_name"), RowName) || RowName.IsEmpty()) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'row_name' parameter")); }
+
+	FString Error;
+	UDataTable* Table = Cast<UDataTable>(LoadGameAsset(AssetPath, Error));
+	if (!Table) { return FCommonUtils::CreateErrorResponse(Error.IsEmpty() ? TEXT("Not a DataTable") : Error); }
+	const UScriptStruct* RowStruct = Table->GetRowStruct();
+	if (!RowStruct) { return FCommonUtils::CreateErrorResponse(TEXT("The table has no row struct")); }
+	if (Table->FindRowUnchecked(FName(*RowName))) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Row already exists: %s"), *RowName)); }
+
+	// Start from the struct's defaults, then apply any initial values (all-or-nothing).
+	uint8* Temp = static_cast<uint8*>(FMemory::Malloc(RowStruct->GetStructureSize(), RowStruct->GetMinAlignment()));
+	RowStruct->InitializeStruct(Temp);
+	FString Failure;
+	const TSharedPtr<FJsonObject>* Values = nullptr;
+	if (Params->TryGetObjectField(TEXT("values"), Values) && Values)
+	{
+		for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*Values)->Values)
+		{
+			FProperty* Prop = FindPropertyByAuthoredName(RowStruct, Pair.Key);
+			if (!Prop) { Failure = FString::Printf(TEXT("%s has no field '%s'"), *RowStruct->GetName(), *Pair.Key); break; }
+			FString SetError;
+			if (!FPropertyWriter::SetFromJson(Prop, Prop->ContainerPtrToValuePtr<void>(Temp), Table, Pair.Value, SetError)) { Failure = FString::Printf(TEXT("Field '%s': %s"), *Pair.Key, *SetError); break; }
+		}
+	}
+	if (!Failure.IsEmpty())
+	{
+		RowStruct->DestroyStruct(Temp);
+		FMemory::Free(Temp);
+		return FCommonUtils::CreateErrorResponse(Failure + TEXT(" (no row was added)"));
+	}
+
+	const FScopedTransaction Transaction(FText::FromString(TEXT("MCP add data table row")));
+	Table->Modify();
+	Table->AddRow(FName(*RowName), Temp, RowStruct);
+	RowStruct->DestroyStruct(Temp);
+	FMemory::Free(Temp);
+	Table->MarkPackageDirty();
+	Table->HandleDataTableChanged(FName(*RowName));
+
+	TSharedPtr<FJsonObject> R = MakeShared<FJsonObject>();
+	R->SetBoolField(TEXT("success"), true);
+	R->SetStringField(TEXT("asset"), Table->GetPathName());
+	R->SetStringField(TEXT("row"), RowName);
+	R->SetNumberField(TEXT("row_count"), Table->GetRowMap().Num());
+	return R;
+}
+
+TSharedPtr<FJsonObject> FAssetEditCommands::HandleRemoveDataTableRow(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath, RowName;
+	if (!Params->TryGetStringField(TEXT("asset_path"), AssetPath)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'asset_path' parameter")); }
+	if (!Params->TryGetStringField(TEXT("row_name"), RowName)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'row_name' parameter")); }
+
+	FString Error;
+	UDataTable* Table = Cast<UDataTable>(LoadGameAsset(AssetPath, Error));
+	if (!Table) { return FCommonUtils::CreateErrorResponse(Error.IsEmpty() ? TEXT("Not a DataTable") : Error); }
+	if (!Table->FindRowUnchecked(FName(*RowName))) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Row not found: %s"), *RowName)); }
+
+	const FScopedTransaction Transaction(FText::FromString(TEXT("MCP remove data table row")));
+	Table->Modify();
+	// UDataTable::RemoveRow() asserts inside the engine here; the table editor's own utility removes the row and
+	// sends the change notifications correctly.
+	if (!FDataTableEditorUtils::RemoveRow(Table, FName(*RowName)))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("The engine refused to remove the row"));
+	}
+	Table->MarkPackageDirty();
+
+	TSharedPtr<FJsonObject> R = MakeShared<FJsonObject>();
+	R->SetBoolField(TEXT("success"), true);
+	R->SetStringField(TEXT("removed"), RowName);
+	R->SetNumberField(TEXT("row_count"), Table->GetRowMap().Num());
+	return R;
 }
 
 TSharedPtr<FJsonObject> FAssetEditCommands::HandleSetDataTableRow(const TSharedPtr<FJsonObject>& Params)

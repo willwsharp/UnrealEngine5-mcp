@@ -6,6 +6,7 @@
 #include "Commands/InspectCommands.h"
 #include "Commands/WidgetCommands.h"
 #include "Commands/AssetEditCommands.h"
+#include "Commands/GenericCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -38,6 +39,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	EditorActionHandler = MakeShared<FEditorActionCommands>();
 	WidgetCommandHandler = MakeShared<FWidgetCommands>();
 	AssetEditHandler = MakeShared<FAssetEditCommands>();
+	GenericCommandHandler = MakeShared<FGenericCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -282,9 +284,17 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 			}
 			// Asset edits (data table rows, any asset property); in memory, undoable, never saved
 			else if (CommandType == TEXT("set_datatable_row") ||
+					 CommandType == TEXT("add_datatable_row") ||
+					 CommandType == TEXT("remove_datatable_row") ||
 					 CommandType == TEXT("set_asset_property"))
 			{
 				ResultJson = AssetEditHandler->HandleCommand(CommandType, Params);
+			}
+			// General-purpose reflection commands (create any asset, call any reflected function)
+			else if (CommandType == TEXT("create_asset") ||
+					 CommandType == TEXT("call_function"))
+			{
+				ResultJson = GenericCommandHandler->HandleCommand(CommandType, Params);
 			}
 			else if (CommandType == TEXT("create_pcg_graph") ||
 				 CommandType == TEXT("analyze_pcg_graph") ||

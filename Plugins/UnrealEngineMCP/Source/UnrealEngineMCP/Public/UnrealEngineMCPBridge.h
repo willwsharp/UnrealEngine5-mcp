@@ -18,6 +18,7 @@ class FInspectCommands;
 class FEditorActionCommands;
 class FWidgetCommands;
 class FAssetEditCommands;
+class FGenericCommands;
 class FPythonExecutor;
 
 // Command request structure
@@ -102,6 +103,7 @@ private:
 	TSharedPtr<FEditorActionCommands> EditorActionHandler;
 	TSharedPtr<FWidgetCommands> WidgetCommandHandler;
 	TSharedPtr<FAssetEditCommands> AssetEditHandler;
+	TSharedPtr<FGenericCommands> GenericCommandHandler;
 	TSharedPtr<FPythonExecutor> PythonExecutorHandler;
 
 	// Command queues (thread-safe)
