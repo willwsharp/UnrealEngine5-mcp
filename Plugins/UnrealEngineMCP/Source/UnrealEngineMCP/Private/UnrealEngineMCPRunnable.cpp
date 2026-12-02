@@ -93,11 +93,29 @@ void FUnrealEngineMCPRunnable::HandleClientConnection(TSharedPtr<FSocket> InClie
 	uint8 Buffer[MCP_RECV_BUFFER_SIZE];
 	FString MessageBuffer;
 
+	// The accepted socket can be polled before the client's first bytes arrive.
+	// Reading then returns 0 bytes, which used to be treated as a disconnect and
+	// closed the connection (client saw WinError 10053). Wait until the socket is
+	// readable (data or a real close) before reading, and give up on idle clients.
+	const double IdleTimeoutSeconds = 30.0;
+	double LastActivityTime = FPlatformTime::Seconds();
+
 	while (bRunning && InClientSocket.IsValid())
 	{
+		if (!InClientSocket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromMilliseconds(100)))
+		{
+			if (FPlatformTime::Seconds() - LastActivityTime > IdleTimeoutSeconds)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("FUnrealEngineMCPRunnable: Client idle timeout"));
+				break;
+			}
+			continue;
+		}
+
 		int32 BytesRead = 0;
 		if (InClientSocket->Recv(Buffer, MaxBufferSize - 1, BytesRead))
 		{
+			LastActivityTime = FPlatformTime::Seconds();
 			if (BytesRead == 0)
 			{
 				UE_LOG(LogTemp, Display, TEXT("FUnrealEngineMCPRunnable: Client disconnected (zero bytes)"));

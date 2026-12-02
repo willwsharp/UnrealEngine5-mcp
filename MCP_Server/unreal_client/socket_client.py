@@ -10,8 +10,8 @@ from typing import Dict, Any, Optional
 from config import UNREAL_HOST, UNREAL_PORT, SOCKET_TIMEOUT
 from ..utils import log_error, log_warning, log_mcp_call, create_error_response
 
-MAX_RETRIES = 3
-RETRY_DELAY = 0.5
+MAX_RETRIES = 8
+RETRY_DELAY = 0.05
 RETRYABLE_ERRORS = (
     ConnectionResetError,
     ConnectionAbortedError,
