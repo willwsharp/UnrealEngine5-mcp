@@ -93,6 +93,7 @@
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Modules/ModuleManager.h"
+#include "FileHelpers.h"
 
 // Widget tree inspection
 #include "WidgetBlueprint.h"
@@ -681,6 +682,7 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandleCommand(const FString& Comm
 	if (CommandType == TEXT("pie_status")) return HandlePieStatus(Params);
 	if (CommandType == TEXT("get_blueprint_compile_messages")) return HandleGetBlueprintCompileMessages(Params);
 	if (CommandType == TEXT("save_asset")) return HandleSaveAsset(Params);
+	if (CommandType == TEXT("open_level")) return HandleOpenLevel(Params);
 	if (CommandType == TEXT("editor_quit")) return HandleEditorQuit(Params);
 	return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Unknown editor action command: %s"), *CommandType));
 }
@@ -791,6 +793,51 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandleSaveAsset(const TSharedPtr<
 	R->SetStringField(TEXT("package"), PackageName);
 	R->SetStringField(TEXT("file"), File);
 	R->SetBoolField(TEXT("was_dirty"), bWasDirty);
+	return R;
+}
+
+TSharedPtr<FJsonObject> FEditorActionCommands::HandleOpenLevel(const TSharedPtr<FJsonObject>& Params)
+{
+	FString LevelPath;
+	if (!Params->TryGetStringField(TEXT("level_path"), LevelPath))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'level_path' parameter (e.g. /Game/Tests/FTM_StatsEffects)"));
+	}
+	bool bForce = false;
+	Params->TryGetBoolField(TEXT("force"), bForce);
+	if (GEditor && GEditor->IsPlaySessionInProgress())
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Stop the play session before opening a level (pie_stop)."));
+	}
+	if (!GEditor)
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("No editor"));
+	}
+	// Accept "/Game/Maps/X" or "/Game/Maps/X.X"
+	const FString PackageName = FPackageName::ObjectPathToPackageName(LevelPath);
+	if (!PackageName.StartsWith(TEXT("/Game/")))
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Only /Game levels can be opened, not %s"), *PackageName));
+	}
+	const FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetMapPackageExtension());
+	if (!FPlatformFileManager::Get().GetPlatformFile().FileExists(*File))
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Level file not found: %s"), *File));
+	}
+	UWorld* Current = GEditor->GetEditorWorldContext().World();
+	if (!bForce && Current && Current->GetOutermost()->IsDirty() && Current->GetOutermost()->GetName() != PackageName)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(
+			TEXT("Not opening: the current level %s has unsaved changes. Save it (save_asset) or pass force=true to discard."),
+			*Current->GetOutermost()->GetName()));
+	}
+	if (!FEditorFileUtils::LoadMap(File, false, false))
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Opening %s failed (see the editor log)"), *PackageName));
+	}
+	UWorld* Opened = GEditor->GetEditorWorldContext().World();
+	TSharedPtr<FJsonObject> R = Ok();
+	R->SetStringField(TEXT("level"), Opened ? Opened->GetOutermost()->GetName() : FString());
 	return R;
 }
 

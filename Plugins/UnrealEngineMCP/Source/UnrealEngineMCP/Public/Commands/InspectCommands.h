@@ -47,6 +47,7 @@ private:
  *  - pie_start / pie_stop / pie_status : control Play In Editor (pie_start refuses while Blueprints have compile errors)
  *  - get_blueprint_compile_messages    : compile a Blueprint in memory (no save) and return its messages
  *  - save_asset                        : save one /Game asset's package to disk
+ *  - open_level                        : load a /Game map into the editor (refuses over unsaved changes, unless forced)
  *  - editor_quit                       : exit the editor (refuses while /Game packages are unsaved, unless forced)
  */
 class UNREALENGINEMCP_API FEditorActionCommands
@@ -60,5 +61,6 @@ private:
 	TSharedPtr<FJsonObject> HandlePieStatus(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleGetBlueprintCompileMessages(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleSaveAsset(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleOpenLevel(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleEditorQuit(const TSharedPtr<FJsonObject>& Params);
 };

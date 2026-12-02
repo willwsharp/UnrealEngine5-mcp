@@ -278,6 +278,13 @@ def register_inspect_tools(mcp: FastMCP):
         return get_unreal_client().execute_command("save_asset", {"asset_path": asset_path})
 
     @mcp.tool()
+    def open_level(level_path: str, force: bool = False) -> Dict[str, Any]:
+        """Open a /Game map in the editor (e.g. /Game/Tests/FTM_StatsEffects), so the level tools
+        (search_actors, delete_actor, ...) work on it. Refuses while the current level has unsaved
+        changes unless force=True, which discards them. Use save_asset on the map to save it."""
+        return get_unreal_client().execute_command("open_level", {"level_path": level_path, "force": force})
+
+    @mcp.tool()
     def editor_quit(force: bool = False) -> Dict[str, Any]:
         """Exit the editor (a headless editor has no window to close). Refuses while /Game packages are
         unsaved unless force=True, which discards those changes."""

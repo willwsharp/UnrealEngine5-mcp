@@ -276,6 +276,7 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("pie_status") ||
 					 CommandType == TEXT("get_blueprint_compile_messages") ||
 					 CommandType == TEXT("save_asset") ||
+					 CommandType == TEXT("open_level") ||
 					 CommandType == TEXT("editor_quit"))
 			{
 				ResultJson = EditorActionHandler->HandleCommand(CommandType, Params);
