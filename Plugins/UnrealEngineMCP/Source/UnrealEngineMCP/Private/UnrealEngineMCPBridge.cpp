@@ -10,6 +10,7 @@
 #include "Commands/BehaviorTreeCommands.h"
 #include "Commands/AssetManageCommands.h"
 #include "Commands/MaterialGraphCommands.h"
+#include "Commands/GraphStructCommands.h"
 #include "Commands/PythonExecutor.h"
 #include "Sockets.h"
 #include "SocketSubsystem.h"
@@ -46,6 +47,7 @@ UUnrealEngineMCPBridge::UUnrealEngineMCPBridge()
 	BehaviorTreeCommandHandler = MakeShared<FBehaviorTreeCommands>();
 	AssetManageHandler = MakeShared<FAssetManageCommands>();
 	MaterialGraphHandler = MakeShared<FMaterialGraphCommands>();
+	GraphStructHandler = MakeShared<FGraphStructCommands>();
 	PythonExecutorHandler = MakeShared<FPythonExecutor>();
 }
 
@@ -312,6 +314,14 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("delete_asset"))
 			{
 				ResultJson = AssetManageHandler->HandleCommand(CommandType, Params);
+			}
+			// Structural edits: function graphs and pins, user enums (in memory, never saved)
+			else if (CommandType == TEXT("add_function_graph") ||
+					 CommandType == TEXT("add_function_pin") ||
+					 CommandType == TEXT("create_user_enum") ||
+					 CommandType == TEXT("add_enum_entry"))
+			{
+				ResultJson = GraphStructHandler->HandleCommand(CommandType, Params);
 			}
 			// Material graph read and edit (in memory, undoable, never saved)
 			else if (CommandType == TEXT("get_material_graph") ||

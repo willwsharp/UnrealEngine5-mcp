@@ -459,9 +459,12 @@ def register_blueprint_tools(mcp: FastMCP):
         variable_type: str,
         sub_type: Optional[str] = None,
         default_value: Any = None,
-        metadata: Optional[Dict[str, str]] = None
+        metadata: Optional[Dict[str, str]] = None,
+        is_array: bool = False
     ) -> Dict[str, Any]:
         """Add Blueprint variable with UPROPERTY specifiers via metadata dict.
+
+        variable_type "Enum" takes sub_type = the enum asset path. is_array=true makes it an array.
 
         Supported metadata keys (unknown keys will cause error):
         - Visibility: BlueprintReadOnly, BlueprintReadWrite, VisibleAnywhere, VisibleDefaultsOnly, VisibleInstanceOnly
@@ -484,6 +487,8 @@ def register_blueprint_tools(mcp: FastMCP):
             params["sub_type"] = sub_type
         if metadata:
             params["metadata"] = metadata
+        if is_array:
+            params["is_array"] = True
         return get_unreal_client().execute_command("add_blueprint_variable", params)
 
     @mcp.tool()

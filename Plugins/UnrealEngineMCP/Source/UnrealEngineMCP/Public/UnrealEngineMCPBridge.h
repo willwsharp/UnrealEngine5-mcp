@@ -22,6 +22,7 @@ class FGenericCommands;
 class FBehaviorTreeCommands;
 class FAssetManageCommands;
 class FMaterialGraphCommands;
+class FGraphStructCommands;
 class FPythonExecutor;
 
 // Command request structure
@@ -110,6 +111,7 @@ private:
 	TSharedPtr<FBehaviorTreeCommands> BehaviorTreeCommandHandler;
 	TSharedPtr<FAssetManageCommands> AssetManageHandler;
 	TSharedPtr<FMaterialGraphCommands> MaterialGraphHandler;
+	TSharedPtr<FGraphStructCommands> GraphStructHandler;
 	TSharedPtr<FPythonExecutor> PythonExecutorHandler;
 
 	// Command queues (thread-safe)

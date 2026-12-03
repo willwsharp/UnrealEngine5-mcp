@@ -1825,6 +1825,28 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddBlueprintVariable(const TSh
 			}
 		}
 	}
+	else if (VariableType == TEXT("Enum"))
+	{
+		if (SubType.IsEmpty())
+		{
+			return FCommonUtils::CreateErrorResponse(TEXT("Enum type requires 'sub_type' (the enum asset path)"));
+		}
+		FString EnumObjPath = SubType;
+		if (EnumObjPath.StartsWith(TEXT("/")) && !EnumObjPath.Contains(TEXT(".")))
+		{
+			FString EnumAssetName;
+			EnumObjPath.Split(TEXT("/"), nullptr, &EnumAssetName, ESearchCase::IgnoreCase, ESearchDir::FromEnd);
+			EnumObjPath += TEXT(".") + EnumAssetName;
+		}
+		UEnum* FoundEnum = EnumObjPath.StartsWith(TEXT("/")) ? LoadObject<UEnum>(nullptr, *EnumObjPath)
+		                                                     : FindFirstObject<UEnum>(*SubType, EFindFirstObjectOptions::None);
+		if (!FoundEnum)
+		{
+			return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Enum not found: %s"), *SubType));
+		}
+		PinType.PinCategory = UEdGraphSchema_K2::PC_Byte;
+		PinType.PinSubCategoryObject = FoundEnum;
+	}
 	else if (VariableType == TEXT("Struct"))
 	{
 		if (SubType.IsEmpty())
@@ -1856,6 +1878,13 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddBlueprintVariable(const TSh
 			return FCommonUtils::CreateErrorResponse(FString::Printf(
 				TEXT("Unsupported variable type: %s. Supported: Boolean, Integer, Float, Double, String, Name, Text, Vector, Rotator, Transform, GameplayTag, GameplayTagContainer, Object, Class, SoftObject, SoftClass, Struct (with sub_type)"), *VariableType));
 		}
+	}
+
+	bool bIsArray = false;
+	Params->TryGetBoolField(TEXT("is_array"), bIsArray);
+	if (bIsArray)
+	{
+		PinType.ContainerType = EPinContainerType::Array;
 	}
 
 	// Create the variable
@@ -4532,7 +4561,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleSetPinDefaultValue(const TShar
 			if (FoundClass)
 			{
 				TargetPin->DefaultObject = FoundClass;
-				TargetPin->DefaultValue = FoundClass->GetPathName();
+				TargetPin->DefaultValue.Empty(); // class pins keep the class in DefaultObject only
 			}
 			else
 			{
@@ -4545,7 +4574,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleSetPinDefaultValue(const TShar
 			if (FoundObject)
 			{
 				TargetPin->DefaultObject = FoundObject;
-				TargetPin->DefaultValue = FoundObject->GetPathName();
+				TargetPin->DefaultValue.Empty(); // object pins keep the asset in DefaultObject only
 			}
 			else
 			{
@@ -5320,7 +5349,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddGenericNode(const TSharedPt
 			}
 		}
 	}
-	else if (NodeClassName.Contains(TEXT("ConstructObjectFromClass")))
+	else if (NodeClassName.Contains(TEXT("ConstructObjectFromClass")) || NodeClassName.Contains(TEXT("GenericCreateObject")))
 	{
 		UK2Node_ConstructObjectFromClass* ConstructNode = Cast<UK2Node_ConstructObjectFromClass>(NewNode);
 		if (ConstructNode)

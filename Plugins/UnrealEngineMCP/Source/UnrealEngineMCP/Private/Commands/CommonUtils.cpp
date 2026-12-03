@@ -14,6 +14,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "K2Node_Event.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CallArrayFunction.h"
 #include "K2Node_InputAction.h"
 #include "K2Node_Self.h"
 #include "K2Node_FunctionEntry.h"
@@ -858,7 +859,11 @@ UK2Node_CallFunction* FCommonUtils::CreateFunctionCallNode(UEdGraph* Graph, UFun
 		return nullptr;
 	}
 
-	UK2Node_CallFunction* FunctionNode = NewObject<UK2Node_CallFunction>(Graph);
+	// Array library functions (ArrayParm metadata) need UK2Node_CallArrayFunction so the wildcard pins take the array type
+	const bool bIsArrayFunction = Function->HasMetaData(TEXT("ArrayParm"));
+	UK2Node_CallFunction* FunctionNode = bIsArrayFunction
+		? NewObject<UK2Node_CallArrayFunction>(Graph)
+		: NewObject<UK2Node_CallFunction>(Graph);
 	if (!FunctionNode)
 	{
 		return nullptr;
@@ -1278,8 +1283,14 @@ UEdGraph* FCommonUtils::CreateFunctionOverride(UBlueprint* Blueprint, const FStr
 		return nullptr;
 	}
 
-	// Setup the function graph
-	FBlueprintEditorUtils::AddFunctionGraph(Blueprint, NewGraph, false, FunctionToOverride);
+	// Setup the function graph the way the editor's Override menu does: pass the class that owns the function,
+	// not the UFunction. Passing the UFunction gives renamed parameter pins (Current1) and a compile error.
+	UClass* OverrideFuncClass = FBlueprintEditorUtils::GetOverrideFunctionClass(Blueprint, FName(*ActualFunctionName));
+	if (!OverrideFuncClass)
+	{
+		OverrideFuncClass = FunctionToOverride->GetOwnerClass();
+	}
+	FBlueprintEditorUtils::AddFunctionGraph<UClass>(Blueprint, NewGraph, false, OverrideFuncClass);
 
 	// Find the function entry node that was created
 	for (UEdGraphNode* Node : NewGraph->Nodes)

@@ -11,6 +11,7 @@ from .generic_tool import register_generic_tools
 from .behavior_tree_tool import register_behavior_tree_tools
 from .asset_manage_tool import register_asset_manage_tools
 from .material_graph_tool import register_material_graph_tools
+from .graph_struct_tool import register_graph_struct_tools
 from .rag_tool import register_rag_tool
 
 __all__ = [
@@ -21,6 +22,7 @@ __all__ = [
     'register_behavior_tree_tools',
     'register_asset_manage_tools',
     'register_material_graph_tools',
+    'register_graph_struct_tools',
     'register_editor_tools',
     'register_blueprint_tools',
     'register_pcg_tools',

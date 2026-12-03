@@ -19,6 +19,7 @@ from MCP_Server.tools import (
     register_behavior_tree_tools,
     register_asset_manage_tools,
     register_material_graph_tools,
+    register_graph_struct_tools,
     register_rag_tool
 )
 from MCP_Server.unreal_client import get_unreal_client
@@ -107,6 +108,9 @@ def main():
 
     print("  - Registering material graph tools...", file=sys.stderr)
     register_material_graph_tools(mcp)
+
+    print("  - Registering graph structure tools...", file=sys.stderr)
+    register_graph_struct_tools(mcp)
 
     print("  - Registering PCG tools...", file=sys.stderr)
     register_pcg_tools(mcp)
