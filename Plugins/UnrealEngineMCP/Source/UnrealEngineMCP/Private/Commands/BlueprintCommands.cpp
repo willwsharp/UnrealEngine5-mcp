@@ -1989,6 +1989,8 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddBlueprintVariable(const TSh
 						if (IsTrueValue())
 						{
 							NewVar->PropertyFlags |= CPF_ExposeOnSpawn | CPF_BlueprintVisible;
+							// The editor reads this metadata too; a flag without it logs "ExposeOnSpawn ambiguity".
+							NewVar->SetMetaData(FBlueprintMetadata::MD_ExposeOnSpawn, TEXT("true"));
 						}
 					}
 					else if (Key.Equals(TEXT("Instanced"), ESearchCase::IgnoreCase))

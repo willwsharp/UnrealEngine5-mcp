@@ -34,6 +34,7 @@
 #include "HAL/PlatformFileManager.h"
 #include "GenericPlatform/GenericPlatformFile.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Kismet2/BlueprintEditorUtils.h"
 #include "Logging/TokenizedMessage.h"
 #include "Misc/Paths.h"
 #include "Editor/EditorEngine.h"
@@ -773,6 +774,17 @@ TSharedPtr<FJsonObject> FEditorActionCommands::HandleSaveAsset(const TSharedPtr<
 		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Only /Game assets can be saved, not %s"), *PackageName));
 	}
 	const bool bWasDirty = Package->IsDirty();
+	// Graph edits leave the Blueprint with a dirty status. Saving it as is makes the editor ask for a manual recompile on load.
+	if (UBlueprint* BlueprintToSave = Cast<UBlueprint>(Asset))
+	{
+		// Nodes the plugin creates lack RF_Transactional. The editor sets it on open, marks the Blueprint dirty and says it fixed issues on load.
+		// This sets the flag on every node (and sets the status to dirty if one was missing), so the compile below runs and the flag is saved.
+		FBlueprintEditorUtils::UpdateTransactionalFlags(BlueprintToSave);
+		if (BlueprintToSave->Status != BS_UpToDate && BlueprintToSave->Status != BS_UpToDateWithWarnings)
+		{
+			FKismetEditorUtilities::CompileBlueprint(BlueprintToSave, EBlueprintCompileOptions::SkipSave | EBlueprintCompileOptions::SkipGarbageCollection);
+		}
+	}
 	// A level (world) package is a .umap; saving it as .uasset leaves a stray duplicate file next to the real map.
 	const FString Extension = Asset->IsA<UWorld>() ? FPackageName::GetMapPackageExtension() : FPackageName::GetAssetPackageExtension();
 	const FString File = FPackageName::LongPackageNameToFilename(PackageName, Extension);
