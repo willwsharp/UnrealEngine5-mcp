@@ -81,6 +81,7 @@ private:
 	// Generic node tools
 	TSharedPtr<FJsonObject> HandleAddGenericNode(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleSetNodeProperty(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleAddDelegateNode(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleConnectNodes(const TSharedPtr<FJsonObject>& Params);
 
 	// Child blueprint

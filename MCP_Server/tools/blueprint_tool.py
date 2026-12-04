@@ -945,6 +945,39 @@ def register_blueprint_tools(mcp: FastMCP):
             "blueprint_path": blueprint_path
         })
 
+    @mcp.tool()
+    def add_delegate_node(
+        blueprint_name: str,
+        blueprint_path: str,
+        graph_name: str,
+        delegate_name: str,
+        node_kind: str = "add",
+        owner_class: str = "",
+        event_function: str = "",
+        node_position: List[float] = [0, 0]
+    ) -> Dict[str, Any]:
+        """Add an event-dispatcher node: Bind (node_kind 'add'), Unbind ('remove'), Unbind All ('clear') or Call ('call').
+
+        owner_class: class that declares the dispatcher; a full path such as
+        '/Game/Folder/BP_X.BP_X_C' is safest. Empty = this Blueprint's own class.
+        event_function: optional function or custom event on this Blueprint. With 'add' or
+        'remove', also adds a Create Event node for it, linked to the Event pin.
+        Wire the Target pin yourself when the dispatcher is on another object.
+        """
+        params = {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "graph_name": graph_name,
+            "delegate_name": delegate_name,
+            "node_kind": node_kind,
+            "node_position": node_position
+        }
+        if owner_class:
+            params["owner_class"] = owner_class
+        if event_function:
+            params["event_function"] = event_function
+        return get_unreal_client().execute_command("add_delegate_node", params)
+
     # =========================================================================
     # Organization Tools
     # =========================================================================

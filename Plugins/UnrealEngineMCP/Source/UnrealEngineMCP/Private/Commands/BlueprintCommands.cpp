@@ -65,6 +65,11 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "K2Node_MakeArray.h"
 #include "K2Node_CommutativeAssociativeBinaryOperator.h"
+#include "K2Node_AddDelegate.h"
+#include "K2Node_RemoveDelegate.h"
+#include "K2Node_ClearDelegate.h"
+#include "K2Node_CallDelegate.h"
+#include "K2Node_CreateDelegate.h"
 #include "Engine/DataTable.h"
 
 FBlueprintCommands::FBlueprintCommands()
@@ -227,6 +232,10 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleCommand(const FString& Command
 	else if (CommandType == TEXT("set_node_property"))
 	{
 		return HandleSetNodeProperty(Params);
+	}
+	else if (CommandType == TEXT("add_delegate_node"))
+	{
+		return HandleAddDelegateNode(Params);
 	}
 	else if (CommandType == TEXT("connect_nodes"))
 	{
@@ -7484,5 +7493,219 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddPropertyGetSetNode(const TS
 	ResultObj->SetStringField(TEXT("owner_class"), OwnerClass);
 	ResultObj->SetStringField(TEXT("property_name"), PropertyName);
 	ResultObj->SetArrayField(TEXT("pins"), PinsArray);
+	return ResultObj;
+}
+// Adds a multicast-delegate node (Bind/Unbind/Unbind All/Call) for an event dispatcher.
+// Optional event_function: also adds a Create Event node for that function and links it to the Event pin.
+TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddDelegateNode(const TSharedPtr<FJsonObject>& Params)
+{
+	FString BlueprintName;
+	if (!Params->TryGetStringField(TEXT("blueprint_name"), BlueprintName))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'blueprint_name' parameter"));
+	}
+
+	FString DelegateName;
+	if (!Params->TryGetStringField(TEXT("delegate_name"), DelegateName))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Missing 'delegate_name' parameter"));
+	}
+
+	FString BlueprintPath = TEXT("/Game/Blueprints/");
+	Params->TryGetStringField(TEXT("blueprint_path"), BlueprintPath);
+
+	FString GraphName;
+	Params->TryGetStringField(TEXT("graph_name"), GraphName);
+
+	FString OwnerClassName;
+	Params->TryGetStringField(TEXT("owner_class"), OwnerClassName);
+
+	FString NodeKind = TEXT("add");
+	Params->TryGetStringField(TEXT("node_kind"), NodeKind);
+	NodeKind = NodeKind.ToLower();
+
+	FString EventFunction;
+	Params->TryGetStringField(TEXT("event_function"), EventFunction);
+
+	FVector2D NodePosition(0, 0);
+	const TArray<TSharedPtr<FJsonValue>>* PositionArray;
+	if (Params->TryGetArrayField(TEXT("node_position"), PositionArray) && PositionArray->Num() >= 2)
+	{
+		NodePosition.X = (*PositionArray)[0]->AsNumber();
+		NodePosition.Y = (*PositionArray)[1]->AsNumber();
+	}
+
+	UBlueprint* Blueprint = FCommonUtils::FindBlueprint(BlueprintName, BlueprintPath);
+	if (!Blueprint)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint not found: %s"), *BlueprintName));
+	}
+
+	UClass* SelfClass = Blueprint->SkeletonGeneratedClass ? Blueprint->SkeletonGeneratedClass.Get() : Blueprint->GeneratedClass.Get();
+	if (!SelfClass)
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("Blueprint has no generated class; compile it first"));
+	}
+
+	// Resolve the class that declares the dispatcher: a full path (/Game/X/BP_X.BP_X_C), a class name, or a Blueprint name.
+	UClass* OwnerClass = SelfClass;
+	if (!OwnerClassName.IsEmpty())
+	{
+		OwnerClass = nullptr;
+		if (OwnerClassName.StartsWith(TEXT("/")))
+		{
+			OwnerClass = LoadObject<UClass>(nullptr, *OwnerClassName);
+		}
+		if (!OwnerClass)
+		{
+			OwnerClass = FCommonUtils::FindClassByName(OwnerClassName);
+		}
+		if (!OwnerClass && !OwnerClassName.EndsWith(TEXT("_C")))
+		{
+			OwnerClass = FCommonUtils::FindClassByName(OwnerClassName + TEXT("_C"));
+		}
+		if (!OwnerClass)
+		{
+			return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Owner class not found: %s (pass a full class path such as /Game/Folder/BP_X.BP_X_C)"), *OwnerClassName));
+		}
+		OwnerClass = FBlueprintEditorUtils::GetMostUpToDateClass(OwnerClass);
+	}
+
+	FMulticastDelegateProperty* DelegateProp = FindFProperty<FMulticastDelegateProperty>(OwnerClass, FName(*DelegateName));
+	if (!DelegateProp)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Event dispatcher '%s' not found on class '%s'"), *DelegateName, *OwnerClass->GetName()));
+	}
+
+	const bool bSelfContext = SelfClass->IsChildOf(DelegateProp->GetOwnerClass());
+
+	// Find target graph
+	UEdGraph* TargetGraph = nullptr;
+	if (!GraphName.IsEmpty())
+	{
+		TArray<UEdGraph*> AllGraphs;
+		Blueprint->GetAllGraphs(AllGraphs);
+		for (UEdGraph* Graph : AllGraphs)
+		{
+			if (Graph && Graph->GetName() == GraphName)
+			{
+				TargetGraph = Graph;
+				break;
+			}
+		}
+	}
+	else
+	{
+		TargetGraph = FBlueprintEditorUtils::FindEventGraph(Blueprint);
+	}
+	if (!TargetGraph)
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Graph not found: %s"), *GraphName));
+	}
+
+	UK2Node_BaseMCDelegate* DelegateNode = nullptr;
+	FString NodeClassLabel;
+	if (NodeKind == TEXT("add") || NodeKind == TEXT("bind"))
+	{
+		DelegateNode = NewObject<UK2Node_AddDelegate>(TargetGraph);
+		NodeClassLabel = TEXT("AddDelegate");
+	}
+	else if (NodeKind == TEXT("remove") || NodeKind == TEXT("unbind"))
+	{
+		DelegateNode = NewObject<UK2Node_RemoveDelegate>(TargetGraph);
+		NodeClassLabel = TEXT("RemoveDelegate");
+	}
+	else if (NodeKind == TEXT("clear") || NodeKind == TEXT("unbind_all"))
+	{
+		DelegateNode = NewObject<UK2Node_ClearDelegate>(TargetGraph);
+		NodeClassLabel = TEXT("ClearDelegate");
+	}
+	else if (NodeKind == TEXT("call"))
+	{
+		DelegateNode = NewObject<UK2Node_CallDelegate>(TargetGraph);
+		NodeClassLabel = TEXT("CallDelegate");
+	}
+	else
+	{
+		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Invalid node_kind: %s (expected add, remove, clear or call)"), *NodeKind));
+	}
+
+	if (!EventFunction.IsEmpty() && !(NodeKind == TEXT("add") || NodeKind == TEXT("bind") || NodeKind == TEXT("remove") || NodeKind == TEXT("unbind")))
+	{
+		return FCommonUtils::CreateErrorResponse(TEXT("event_function is only valid with node_kind add or remove"));
+	}
+
+	UFunction* EventFunc = nullptr;
+	if (!EventFunction.IsEmpty())
+	{
+		EventFunc = SelfClass->FindFunctionByName(FName(*EventFunction));
+		if (!EventFunc)
+		{
+			return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Function or event '%s' not found on '%s'"), *EventFunction, *BlueprintName));
+		}
+	}
+
+	TargetGraph->Modify();
+	DelegateNode->CreateNewGuid();
+	DelegateNode->SetFromProperty(DelegateProp, bSelfContext, DelegateProp->GetOwnerClass());
+	DelegateNode->NodePosX = NodePosition.X;
+	DelegateNode->NodePosY = NodePosition.Y;
+	TargetGraph->AddNode(DelegateNode, true);
+	DelegateNode->PostPlacedNewNode();
+	DelegateNode->AllocateDefaultPins();
+
+	UK2Node_CreateDelegate* CreateNode = nullptr;
+	if (EventFunc)
+	{
+		CreateNode = NewObject<UK2Node_CreateDelegate>(TargetGraph);
+		CreateNode->CreateNewGuid();
+		CreateNode->NodePosX = NodePosition.X - 300;
+		CreateNode->NodePosY = NodePosition.Y + 150;
+		TargetGraph->AddNode(CreateNode, true);
+		CreateNode->PostPlacedNewNode();
+		CreateNode->AllocateDefaultPins();
+
+		UEdGraphPin* OutPin = CreateNode->GetDelegateOutPin();
+		UEdGraphPin* InPin = DelegateNode->GetDelegatePin();
+		if (!OutPin || !InPin)
+		{
+			return FCommonUtils::CreateErrorResponse(TEXT("Could not find the delegate pins to link (node was added without the Create Event node)"));
+		}
+		OutPin->MakeLinkTo(InPin);
+		CreateNode->SetFunction(EventFunc->GetFName());
+		CreateNode->HandleAnyChange(true);
+	}
+
+	FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+
+	auto PinsToJson = [](UEdGraphNode* Node)
+	{
+		TArray<TSharedPtr<FJsonValue>> PinsArray;
+		for (UEdGraphPin* Pin : Node->Pins)
+		{
+			TSharedPtr<FJsonObject> PinObj = MakeShared<FJsonObject>();
+			PinObj->SetStringField(TEXT("name"), Pin->PinName.ToString());
+			PinObj->SetStringField(TEXT("direction"), Pin->Direction == EGPD_Input ? TEXT("input") : TEXT("output"));
+			PinObj->SetStringField(TEXT("type"), Pin->PinType.PinCategory.ToString());
+			PinObj->SetNumberField(TEXT("links"), Pin->LinkedTo.Num());
+			PinsArray.Add(MakeShared<FJsonValueObject>(PinObj));
+		}
+		return PinsArray;
+	};
+
+	TSharedPtr<FJsonObject> ResultObj = MakeShared<FJsonObject>();
+	ResultObj->SetBoolField(TEXT("success"), true);
+	ResultObj->SetStringField(TEXT("node_id"), DelegateNode->NodeGuid.ToString());
+	ResultObj->SetStringField(TEXT("node_type"), NodeClassLabel);
+	ResultObj->SetStringField(TEXT("delegate_name"), DelegateName);
+	ResultObj->SetStringField(TEXT("owner_class"), DelegateProp->GetOwnerClass()->GetPathName());
+	ResultObj->SetBoolField(TEXT("self_context"), bSelfContext);
+	ResultObj->SetArrayField(TEXT("pins"), PinsToJson(DelegateNode));
+	if (CreateNode)
+	{
+		ResultObj->SetStringField(TEXT("create_event_node_id"), CreateNode->NodeGuid.ToString());
+		ResultObj->SetStringField(TEXT("event_function"), CreateNode->GetFunctionName().ToString());
+		ResultObj->SetArrayField(TEXT("create_event_pins"), PinsToJson(CreateNode));
+	}
 	return ResultObj;
 }
