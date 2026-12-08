@@ -807,14 +807,17 @@ def register_blueprint_tools(mcp: FastMCP):
         has_unconnected_data_pins: bool = False,
         sort_by: Optional[str] = None,
         limit: int = 50,
-        graph_name: Optional[str] = None
+        graph_name: Optional[str] = None,
+        include_size: bool = False
     ) -> Dict[str, Any]:
-        """List nodes in a Blueprint graph with optional filters. Returns node_id, pins with connection status. Connected pins list every link in `connections` (node_id + pin). Unconnected input pins include `default_value` / `default_object` / `default_text` when set."""
+        """List nodes in a Blueprint graph with optional filters. Returns node_id, pins with connection status. Connected pins list every link in `connections` (node_id + pin). Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units)."""
         params = {
             "blueprint_name": blueprint_name,
             "blueprint_path": blueprint_path,
             "limit": limit
         }
+        if include_size:
+            params["include_size"] = True
         if graph_name:
             params["graph_name"] = graph_name
         if node_type:
@@ -944,6 +947,50 @@ def register_blueprint_tools(mcp: FastMCP):
             "value": value,
             "blueprint_path": blueprint_path
         })
+
+    @mcp.tool()
+    def measure_graph_nodes(
+        blueprint_name: str,
+        blueprint_path: str,
+        graph_name: Optional[str] = None,
+        include_pins: bool = True
+    ) -> Dict[str, Any]:
+        """Measure each node's widget size (width/height) and pin offsets in a Blueprint graph, as drawn in the editor. Read-only."""
+        params = {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "include_pins": include_pins
+        }
+        if graph_name:
+            params["graph_name"] = graph_name
+        return get_unreal_client().execute_command("measure_graph_nodes", params)
+
+    @mcp.tool()
+    def arrange_graph(
+        blueprint_name: str,
+        blueprint_path: str,
+        graph_name: Optional[str] = None,
+        node_ids: Optional[List[str]] = None,
+        spacing: float = 1.0,
+        dry_run: bool = False
+    ) -> Dict[str, Any]:
+        """Auto-layout a Blueprint graph for readability using real node sizes: exec flow left to right with
+        exec pins aligned, extra branch outputs on rows below, pure/getter nodes to the left of what they feed.
+        node_ids: move only these nodes (plus pure nodes that feed only them); the block is pushed down to clear
+        other nodes. Omit to arrange the whole graph. Comment boxes never move. spacing scales gaps (0.5-3).
+        dry_run returns planned positions without moving. One undo step; nothing is saved. Returns
+        overlaps_after (pairs involving movable nodes that still overlap)."""
+        params: Dict[str, Any] = {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "spacing": spacing,
+            "dry_run": dry_run
+        }
+        if graph_name:
+            params["graph_name"] = graph_name
+        if node_ids:
+            params["node_ids"] = node_ids
+        return get_unreal_client().execute_command("arrange_graph", params)
 
     @mcp.tool()
     def add_delegate_node(

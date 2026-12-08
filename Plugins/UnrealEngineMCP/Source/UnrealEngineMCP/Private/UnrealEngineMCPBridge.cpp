@@ -237,6 +237,8 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 				 CommandType == TEXT("add_blueprint_generic_node") ||
 				 CommandType == TEXT("set_node_property") ||
 				 CommandType == TEXT("add_delegate_node") ||
+				 CommandType == TEXT("measure_graph_nodes") ||
+				 CommandType == TEXT("arrange_graph") ||
 				 CommandType == TEXT("connect_nodes") ||
 				 CommandType == TEXT("list_graphs") ||
 				 CommandType == TEXT("create_child_blueprint") ||

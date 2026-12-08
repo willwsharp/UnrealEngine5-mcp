@@ -82,6 +82,8 @@ private:
 	TSharedPtr<FJsonObject> HandleAddGenericNode(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleSetNodeProperty(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleAddDelegateNode(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleMeasureGraphNodes(const TSharedPtr<FJsonObject>& Params);
+	TSharedPtr<FJsonObject> HandleArrangeGraph(const TSharedPtr<FJsonObject>& Params);
 	TSharedPtr<FJsonObject> HandleConnectNodes(const TSharedPtr<FJsonObject>& Params);
 
 	// Child blueprint

@@ -2,6 +2,12 @@
 #include "Commands/CommonUtils.h"
 #include "Dom/JsonObject.h"
 #include "Kismet2/CompilerResultsLog.h"
+
+namespace GraphLayout
+{
+	// Defined in GraphLayoutCommands.cpp: real editor widget size of every node in the graph.
+	void MeasureNodeSizes(UEdGraph* Graph, TMap<const UEdGraphNode*, FVector2D>& OutSizes);
+}
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/InheritableComponentHandler.h"
@@ -236,6 +242,14 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleCommand(const FString& Command
 	else if (CommandType == TEXT("add_delegate_node"))
 	{
 		return HandleAddDelegateNode(Params);
+	}
+	else if (CommandType == TEXT("measure_graph_nodes"))
+	{
+		return HandleMeasureGraphNodes(Params);
+	}
+	else if (CommandType == TEXT("arrange_graph"))
+	{
+		return HandleArrangeGraph(Params);
 	}
 	else if (CommandType == TEXT("connect_nodes"))
 	{
@@ -2584,6 +2598,14 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleListBlueprintNodes(const TShar
 		MatchingNodes.SetNum(Limit);
 	}
 
+	bool bIncludeSize = false;
+	Params->TryGetBoolField(TEXT("include_size"), bIncludeSize);
+	TMap<const UEdGraphNode*, FVector2D> NodeSizes;
+	if (bIncludeSize)
+	{
+		GraphLayout::MeasureNodeSizes(TargetGraph, NodeSizes);
+	}
+
 	TArray<TSharedPtr<FJsonValue>> NodesArray;
 	for (UEdGraphNode* Node : MatchingNodes)
 	{
@@ -2593,6 +2615,11 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleListBlueprintNodes(const TShar
 		NodeObj->SetStringField(TEXT("node_class"), Node->GetClass()->GetName());
 		NodeObj->SetNumberField(TEXT("pos_x"), Node->NodePosX);
 		NodeObj->SetNumberField(TEXT("pos_y"), Node->NodePosY);
+		if (const FVector2D* Size = NodeSizes.Find(Node))
+		{
+			NodeObj->SetNumberField(TEXT("width"), FMath::RoundToInt(Size->X));
+			NodeObj->SetNumberField(TEXT("height"), FMath::RoundToInt(Size->Y));
+		}
 
 		// Where the contents of a collapsed graph / macro live (read them with list_blueprint_nodes graph_name)
 		if (const UK2Node_Composite* CompositeNode = Cast<UK2Node_Composite>(Node))

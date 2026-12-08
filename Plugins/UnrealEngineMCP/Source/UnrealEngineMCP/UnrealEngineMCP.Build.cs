@@ -39,6 +39,7 @@ public class UnrealEngineMCP : ModuleRules
 				"Kismet",
 				"KismetCompiler",
 				"BlueprintGraph",
+				"GraphEditor",
 				"Projects",
 				"AssetRegistry",
 				"AssetTools",
