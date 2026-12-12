@@ -8,6 +8,7 @@ from typing import List, Dict, Any, Optional, Literal, Union, Annotated
 from pydantic import BaseModel, Field, model_validator, TypeAdapter
 from mcp.server.fastmcp import FastMCP
 from ..unreal_client import get_unreal_client
+from ..utils.pin_text import node_list_to_text
 from ..utils import (
     log_info, log_error,
     validate_vector2, validate_vector3, ensure_floats, create_error_response,
@@ -809,9 +810,10 @@ def register_blueprint_tools(mcp: FastMCP):
         limit: int = 50,
         graph_name: Optional[str] = None,
         include_size: bool = False,
-        include_positions: bool = False
+        include_positions: bool = False,
+        format: str = "text"
     ) -> Dict[str, Any]:
-        """List nodes in a Blueprint graph with optional filters. Returns node_id and pins. A connected pin lists every link in `connections` (node_id + pin); a pin with no `connections` is unconnected. Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units). include_positions=True adds pos_x/pos_y (not needed for arrange_graph)."""
+        """List nodes in a Blueprint graph with optional filters. Returns node_id and pins. A connected pin lists every link in `connections` (node_id + pin); a pin with no `connections` is unconnected. Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units). include_positions=True adds pos_x/pos_y (not needed for arrange_graph). format='text' (default) gives one line per node; the first lines explain the format. format='json' gives JSON."""
         params = {
             "blueprint_name": blueprint_name,
             "blueprint_path": blueprint_path,
@@ -844,6 +846,8 @@ def register_blueprint_tools(mcp: FastMCP):
                 if isinstance(node, dict):
                     node.pop("pos_x", None)
                     node.pop("pos_y", None)
+        if format == "text" and isinstance(result, dict):
+            return node_list_to_text(result)
         return result
 
     # =========================================================================

@@ -8,7 +8,9 @@ fields. Both cost context tokens on every turn after the call. This module:
 - removes fields that repeat other fields:
     * `is_connected` (same as: the pin has `connections`)
     * `connected_to_node` / `connected_to_pin` when `connections` is present
-      (they copy connections[0]).
+      (they copy connections[0]),
+- writes every pin list as one short text line (see pin_text.py) and removes
+  target_node_pins when it repeats pins,
 
 - replaces 32-digit GUIDs with short session IDs (#1, #2, ...) in results,
   and maps them back to the GUIDs in tool parameters. UE object names cannot
@@ -26,6 +28,8 @@ import threading
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+
+from .pin_text import compact_pin_lists
 
 def _env_on(key: str) -> bool:
     return os.getenv(key, "true").strip().lower() not in ("0", "false", "no", "off")
@@ -109,7 +113,7 @@ def strip_redundant(value: Any) -> Any:
 
 def to_compact_text(result: Any) -> Any:
     if isinstance(result, (dict, list)):
-        result = strip_redundant(result)
+        result = compact_pin_lists(strip_redundant(result))
         if SHORT_IDS_ENABLED:
             result = short_ids.shorten_all(result)
         return json.dumps(result, separators=(",", ":"), ensure_ascii=False, default=str)
