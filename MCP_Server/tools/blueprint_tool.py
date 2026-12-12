@@ -610,9 +610,10 @@ def register_blueprint_tools(mcp: FastMCP):
         blueprint_name: str,
         blueprint_path: str,
         control_type: str,
-        node_position: List[float] = [0.0, 0.0]
+        node_position: List[float] = [0.0, 0.0],
+        graph_name: Optional[str] = None
     ) -> Dict[str, Any]:
-        """Add flow control node by control_type.
+        """Add flow control node by control_type. graph_name picks a function graph (default EventGraph).
 
         Supported: branch, sequence, forloop, foreachloop, foreachloopwithbreak,
                    whileloop, doonce, multigate, flipflop, gate
@@ -626,12 +627,15 @@ def register_blueprint_tools(mcp: FastMCP):
         ], optional=True):
             return err
 
-        return get_unreal_client().execute_command("add_blueprint_flow_control_node", {
+        params = {
             "blueprint_name": blueprint_name,
             "control_type": control_type,
             "node_position": ensure_floats(node_position) if node_position else [0.0, 0.0],
             "blueprint_path": blueprint_path
-        })
+        }
+        if graph_name:
+            params["graph_name"] = graph_name
+        return get_unreal_client().execute_command("add_blueprint_flow_control_node", params)
 
     @mcp.tool()
     def add_function_override(
