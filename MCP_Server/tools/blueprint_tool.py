@@ -810,7 +810,7 @@ def register_blueprint_tools(mcp: FastMCP):
         graph_name: Optional[str] = None,
         include_size: bool = False
     ) -> Dict[str, Any]:
-        """List nodes in a Blueprint graph with optional filters. Returns node_id, pins with connection status. Connected pins list every link in `connections` (node_id + pin). Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units)."""
+        """List nodes in a Blueprint graph with optional filters. Returns node_id and pins. A connected pin lists every link in `connections` (node_id + pin); a pin with no `connections` is unconnected. Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units)."""
         params = {
             "blueprint_name": blueprint_name,
             "blueprint_path": blueprint_path,

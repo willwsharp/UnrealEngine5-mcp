@@ -5,7 +5,8 @@ Initializes FastMCP server and registers all tools for Unreal Engine automation.
 Run with: python main.py
 """
 import sys
-from mcp.server.fastmcp import FastMCP
+import os
+from MCP_Server.utils.compact import CompactFastMCP, COMPACT_ENABLED
 from config import validate_config
 from MCP_Server.utils import log_info, log_error, log_warning
 from MCP_Server.tools import (
@@ -79,44 +80,39 @@ def main():
     print("Initializing MCP Server...", file=sys.stderr)
 
     # Initialize FastMCP server
-    mcp = FastMCP("UnrealEngineMCP")
+    mcp = CompactFastMCP("UnrealEngineMCP")
 
-    # Register all tools
-    print("  - Registering editor tools (includes actor tools)...", file=sys.stderr)
-    register_editor_tools(mcp)
+    # Register tools. UE_MCP_TOOLSETS limits which groups load (comma-separated).
+    # Every tool definition costs context tokens in every session, so load only what you use.
+    # Empty or "all" = every group.
+    toolsets = {
+        "editor": register_editor_tools,
+        "blueprint": register_blueprint_tools,
+        "inspect": register_inspect_tools,
+        "widget": register_widget_tools,
+        "asset_edit": register_asset_edit_tools,
+        "generic": register_generic_tools,
+        "behavior_tree": register_behavior_tree_tools,
+        "asset_manage": register_asset_manage_tools,
+        "material": register_material_graph_tools,
+        "graph_struct": register_graph_struct_tools,
+        "pcg": register_pcg_tools,
+        "rag": register_rag_tool,
+    }
+    wanted = os.getenv("UE_MCP_TOOLSETS", "").strip().lower()
+    if wanted and wanted != "all":
+        selected = [t.strip() for t in wanted.split(",") if t.strip()]
+        unknown = [t for t in selected if t not in toolsets]
+        if unknown:
+            print(f"  [WARN] Unknown toolsets ignored: {', '.join(unknown)}. Valid: {', '.join(toolsets)}", file=sys.stderr)
+        selected = [t for t in selected if t in toolsets]
+    else:
+        selected = list(toolsets)
 
-    print("  - Registering blueprint tools...", file=sys.stderr)
-    register_blueprint_tools(mcp)
-
-    print("  - Registering inspection tools (read-only)...", file=sys.stderr)
-    register_inspect_tools(mcp)
-
-    print("  - Registering widget edit tools...", file=sys.stderr)
-    register_widget_tools(mcp)
-
-    print("  - Registering asset edit tools...", file=sys.stderr)
-    register_asset_edit_tools(mcp)
-
-    print("  - Registering general-purpose tools (create_asset, call_function)...", file=sys.stderr)
-    register_generic_tools(mcp)
-
-    print("  - Registering behavior tree edit tools...", file=sys.stderr)
-    register_behavior_tree_tools(mcp)
-
-    print("  - Registering asset management tools...", file=sys.stderr)
-    register_asset_manage_tools(mcp)
-
-    print("  - Registering material graph tools...", file=sys.stderr)
-    register_material_graph_tools(mcp)
-
-    print("  - Registering graph structure tools...", file=sys.stderr)
-    register_graph_struct_tools(mcp)
-
-    print("  - Registering PCG tools...", file=sys.stderr)
-    register_pcg_tools(mcp)
-
-    print("  - Registering RAG tool (complex tasks)...", file=sys.stderr)
-    register_rag_tool(mcp)
+    for name in selected:
+        print(f"  - Registering {name} tools...", file=sys.stderr)
+        toolsets[name](mcp)
+    print(f"  Compact results: {'on' if COMPACT_ENABLED else 'off'}", file=sys.stderr)
 
     print("\n" + "=" * 70, file=sys.stderr)
     print("[OK] MCP Server is running!", file=sys.stderr)
