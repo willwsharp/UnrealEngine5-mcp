@@ -1097,7 +1097,17 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleConnectBlueprintNodes(const TS
 		return FCommonUtils::CreateErrorWithInstruction(Ctx.Message, Ctx);
 	}
 
-	// Make connection
+	// Make connection. MakeLinkTo skips the editor's single-link rules, so apply them here:
+	// an exec output and any data input hold one link. Otherwise a second wire is added
+	// next to the old one (for example the entry -> Return link of a new function).
+	if (SourcePin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+	{
+		SourcePin->BreakAllPinLinks();
+	}
+	if (TargetPin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+	{
+		TargetPin->BreakAllPinLinks();
+	}
 	SourcePin->MakeLinkTo(TargetPin);
 
 	// Check if either pin needs type propagation (Wildcard, Class, Object, etc.)
