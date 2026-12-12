@@ -234,6 +234,58 @@ class TestWidgets:
         assert "no property" in mcp.err("set_widget_property", self.params(scratch_widget, widget_name=root, property_name="NoSuchProp", value=1))
         assert "blueprint_path" in mcp.err("set_widget_property", {"blueprint_name": "x", "widget_name": "y", "property_name": "z", "value": 1})
 
+    def test_add_widget_animation(self, mcp, scratch_widget):
+        root = self.tree(mcp, scratch_widget)["root"]["name"]
+        tracks = [
+            {"widget_name": root, "property": "translation_x", "interpolation": "ease_out",
+             "keys": [{"time": 0, "value": 400}, {"time": 0.25, "value": 0}]},
+            {"widget_name": root, "property": "RenderOpacity", "keys": [{"time": 0, "value": 0}, {"time": 0.25, "value": 1}]},
+            {"widget_name": root, "property": "scale", "keys": [{"time": 0, "value": 1}, {"time": 0.1, "value": 1.08}, {"time": 0.2, "value": 1}]},
+        ]
+        r = mcp.ok("add_widget_animation", self.params(scratch_widget, animation_name="SlideIn", length=0.25, tracks=tracks[:2]))
+        assert r["animation"] == "SlideIn" and r["bound_widgets"] == 1
+        mcp.ok("add_widget_animation", self.params(scratch_widget, animation_name="Pulse", length=0.2, tracks=tracks[2:]))
+        assert "already exists" in mcp.err("add_widget_animation", self.params(scratch_widget, animation_name="SlideIn", length=1, tracks=tracks[:1]))
+
+    def test_add_widget_animation_append(self, mcp, scratch_widget):
+        root = self.tree(mcp, scratch_widget)["root"]["name"]
+        base = self.params(scratch_widget, animation_name="AppendMe", length=1)
+        mcp.ok("add_widget_animation", {**base, "tracks": [{"widget_name": root, "property": "opacity", "keys": [{"time": 0, "value": 1}, {"time": 1, "value": 0}]}]})
+        r = mcp.ok("add_widget_animation", {**base, "append_to_existing": True, "tracks": [
+            {"widget_name": root, "property": "translation_y", "keys": [{"time": 0, "value": 0}, {"time": 1, "value": -40}]}]})
+        assert r["appended"] is True and r["bound_widgets"] == 1
+        # appending the same keys again replaces them: no duplicate keys
+        mcp.ok("add_widget_animation", {**base, "append_to_existing": True, "tracks": [
+            {"widget_name": root, "property": "translation_y", "keys": [{"time": 0, "value": 0}, {"time": 1, "value": -40}]}]})
+        name, folder = scratch_widget
+        section = mcp.ok("get_asset_properties", {
+            "asset_path": f"{folder}{name}.{name}:AppendMe.MovieScene.MovieScene2DTransformTrack_0.MovieScene2DTransformSection_0",
+            "target": "asset", "changed_only": False, "property_filter": "Translation"})["properties"]
+        assert len(section["Translation[1]"]["Times"]) == 2
+        assert "not found" in mcp.err("add_widget_animation", {**self.params(scratch_widget, animation_name="Nope", length=1), "append_to_existing": True,
+                                                              "tracks": [{"widget_name": root, "property": "opacity", "keys": [{"time": 0, "value": 1}]}]})
+
+    def test_add_widget_animation_refusals(self, mcp, scratch_widget):
+        root = self.tree(mcp, scratch_widget)["root"]["name"]
+        keys = [{"time": 0, "value": 0}, {"time": 1, "value": 1}]
+        base = self.params(scratch_widget, animation_name="Bad", length=1)
+        assert "not found" in mcp.err("add_widget_animation", {**base, "tracks": [{"widget_name": "Nope", "property": "opacity", "keys": keys}]})
+        assert "Unknown animation property" in mcp.err("add_widget_animation", {**base, "tracks": [{"widget_name": root, "property": "Colour", "keys": keys}]})
+        assert "outside" in mcp.err("add_widget_animation", {**base, "tracks": [{"widget_name": root, "property": "opacity", "keys": [{"time": 5, "value": 1}]}]})
+        assert "increase" in mcp.err("add_widget_animation", {**base, "tracks": [{"widget_name": root, "property": "opacity", "keys": keys[::-1]}]})
+        assert "length" in mcp.err("add_widget_animation", {**self.params(scratch_widget, animation_name="Bad"), "length": 0, "tracks": []})
+
+    def test_add_event_dispatcher(self, mcp, scratch_widget):
+        name, folder = scratch_widget
+        r = mcp.ok("add_event_dispatcher", self.params(scratch_widget, dispatcher_name="Finished",
+                                                       inputs=[{"name": "Entry", "type": "Object", "sub_type": name + "_C"}]))
+        assert r["dispatcher_name"] == "Finished"
+        assert "already exists" in mcp.err("add_event_dispatcher", self.params(scratch_widget, dispatcher_name="Finished"))
+        assert "not found" in mcp.err("add_event_dispatcher", self.params(scratch_widget, dispatcher_name="Other",
+                                                                          inputs=[{"name": "X", "type": "Object", "sub_type": "NoSuchClass_C"}])).lower()
+        # the failed call must leave nothing behind
+        mcp.ok("add_event_dispatcher", self.params(scratch_widget, dispatcher_name="Other"))
+
     def test_cannot_move_into_own_child(self, mcp, scratch_widget):
         root = self.tree(mcp, scratch_widget)["root"]["name"]
         mcp.ok("add_widget", self.params(scratch_widget, widget_class="VerticalBox", widget_name="Outer", parent_name=root))

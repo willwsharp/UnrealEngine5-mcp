@@ -75,3 +75,23 @@ def register_graph_struct_tools(mcp: FastMCP):
         """Append an entry to an existing UserDefinedEnum and give it display_name. Appending keeps existing
         values unchanged. In memory only, not saved. Returns all entries."""
         return get_unreal_client().execute_command("add_enum_entry", {"asset_path": asset_path, "display_name": display_name})
+
+    @mcp.tool()
+    def add_event_dispatcher(
+        blueprint_name: str,
+        blueprint_path: str,
+        dispatcher_name: str,
+        inputs: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Add an event dispatcher (multicast delegate variable plus signature graph) to a Blueprint.
+        inputs is a list of {name, type, sub_type?, is_array?} like add_function_graph. An Object sub_type may be
+        the Blueprint's own generated class (e.g. WBP_X_C). Returns the signature graph name and entry node id.
+        In memory only, not saved. Compile afterwards."""
+        params: Dict[str, Any] = {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "dispatcher_name": dispatcher_name,
+        }
+        if inputs:
+            params["inputs"] = inputs
+        return get_unreal_client().execute_command("add_event_dispatcher", params)

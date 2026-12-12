@@ -47,6 +47,8 @@ public class UnrealEngineMCP : ModuleRules
 				"ToolMenus",
 				"BlueprintEditorLibrary",
 				"UMGEditor",
+				"MovieScene",
+				"MovieSceneTracks",
 				"WorldPartitionEditor",
 				// Behavior tree / blackboard inspection
 				"AIModule",

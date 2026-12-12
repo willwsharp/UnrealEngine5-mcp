@@ -37,7 +37,7 @@ namespace
 		return FCommonUtils::FindClassByName(Name);
 	}
 
-	bool ParsePinType(const FString& Type, const FString& Sub, bool bArray, FEdGraphPinType& Out, FString& Err)
+	bool ParsePinType(const FString& Type, const FString& Sub, bool bArray, FEdGraphPinType& Out, FString& Err, UBlueprint* Self = nullptr)
 	{
 		Out = FEdGraphPinType();
 		if (Type == TEXT("Boolean") || Type == TEXT("Bool")) { Out.PinCategory = UEdGraphSchema_K2::PC_Boolean; }
@@ -61,7 +61,9 @@ namespace
 			if (Sub.IsEmpty()) { Out.PinSubCategoryObject = UObject::StaticClass(); }
 			else
 			{
-				UClass* C = ResolveClass(Sub);
+				// The Blueprint being edited can name its own class (e.g. WBP_X_C) before it has been compiled.
+				UClass* C = (Self && Self->GeneratedClass && (Sub == Self->GeneratedClass->GetName() || Sub == Self->GetName()))
+					? static_cast<UClass*>(Self->GeneratedClass) : ResolveClass(Sub);
 				if (!C) { Err = FString::Printf(TEXT("Class not found: %s"), *Sub); return false; }
 				Out.PinSubCategoryObject = C;
 			}
@@ -110,7 +112,7 @@ namespace
 		Def->TryGetBoolField(TEXT("is_array"), bArray);
 		FEdGraphPinType PinType;
 		FString Err;
-		if (!ParsePinType(Type, Sub, bArray, PinType, Err)) { return Err; }
+		if (!ParsePinType(Type, Sub, bArray, PinType, Err, BP)) { return Err; }
 
 		UK2Node_EditablePinBase* Target = Entry;
 		EEdGraphPinDirection Dir = EGPD_Output; // entry node outputs are the function's inputs
@@ -234,6 +236,79 @@ TSharedPtr<FJsonObject> FGraphStructCommands::HandleCommand(const FString& Comma
 		{
 			if (UK2Node_FunctionResult* Res = FBlueprintEditorUtils::FindOrCreateFunctionResultNode(Entry)) { R->SetStringField(TEXT("result_node_id"), Res->NodeGuid.ToString()); }
 		}
+		return R;
+	}
+
+	if (CommandType == TEXT("add_event_dispatcher"))
+	{
+		FString BPName, BPPath = TEXT("/Game/Blueprints/"), DispatcherName;
+		if (!Params->TryGetStringField(TEXT("blueprint_name"), BPName)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'blueprint_name'")); }
+		Params->TryGetStringField(TEXT("blueprint_path"), BPPath);
+		if (!Params->TryGetStringField(TEXT("dispatcher_name"), DispatcherName) || DispatcherName.IsEmpty()) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'dispatcher_name'")); }
+		UBlueprint* BP = FCommonUtils::FindBlueprint(BPName, BPPath);
+		if (!BP) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint not found: %s in %s"), *BPName, *BPPath)); }
+
+		const FName DispatcherFName(*DispatcherName);
+		for (const FBPVariableDescription& Var : BP->NewVariables)
+		{
+			if (Var.VarName == DispatcherFName) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("A variable or dispatcher named %s already exists"), *DispatcherName)); }
+		}
+		for (const UEdGraph* G : BP->DelegateSignatureGraphs)
+		{
+			if (G && G->GetFName() == DispatcherFName) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("A dispatcher named %s already exists"), *DispatcherName)); }
+		}
+
+		// Check every input type first so a bad one leaves nothing behind.
+		const TArray<TSharedPtr<FJsonValue>>* Inputs = nullptr;
+		Params->TryGetArrayField(TEXT("inputs"), Inputs);
+		if (Inputs)
+		{
+			for (const TSharedPtr<FJsonValue>& V : *Inputs)
+			{
+				const TSharedPtr<FJsonObject>* O = nullptr;
+				if (!V->TryGetObject(O) || !O) { return FCommonUtils::CreateErrorResponse(TEXT("inputs must be objects")); }
+				FString N, T, Sub;
+				bool bArr = false;
+				if (!(*O)->TryGetStringField(TEXT("name"), N) || !(*O)->TryGetStringField(TEXT("type"), T)) { return FCommonUtils::CreateErrorResponse(TEXT("Each input needs 'name' and 'type'")); }
+				(*O)->TryGetStringField(TEXT("sub_type"), Sub);
+				(*O)->TryGetBoolField(TEXT("is_array"), bArr);
+				FEdGraphPinType Tmp;
+				FString TypeErr;
+				if (!ParsePinType(T, Sub, bArr, Tmp, TypeErr, BP)) { return FCommonUtils::CreateErrorResponse(TypeErr); }
+			}
+		}
+
+		// Same steps as the Blueprint editor's "Add Event Dispatcher": a multicast delegate variable plus a signature graph.
+		FEdGraphPinType DelegateType;
+		DelegateType.PinCategory = UEdGraphSchema_K2::PC_MCDelegate;
+		if (!FBlueprintEditorUtils::AddMemberVariable(BP, DispatcherFName, DelegateType))
+		{
+			return FCommonUtils::CreateErrorResponse(TEXT("Could not create the dispatcher variable"));
+		}
+		UEdGraph* Graph = FBlueprintEditorUtils::CreateNewGraph(BP, DispatcherFName, UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+		if (!Graph) { return FCommonUtils::CreateErrorResponse(TEXT("Could not create the signature graph")); }
+		Graph->bEditable = false;
+		const UEdGraphSchema_K2* K2Schema = GetDefault<UEdGraphSchema_K2>();
+		K2Schema->CreateDefaultNodesForGraph(*Graph);
+		K2Schema->CreateFunctionGraphTerminators(*Graph, (UClass*)nullptr);
+		K2Schema->AddExtraFunctionFlags(Graph, (FUNC_BlueprintCallable | FUNC_BlueprintEvent | FUNC_Public));
+		K2Schema->MarkFunctionEntryAsEditable(Graph, true);
+		BP->DelegateSignatureGraphs.Add(Graph);
+
+		UK2Node_FunctionEntry* Entry = FindEntry(Graph);
+		if (!Entry) { return FCommonUtils::CreateErrorResponse(TEXT("The signature graph has no entry node")); }
+		if (Inputs)
+		{
+			for (const TSharedPtr<FJsonValue>& V : *Inputs)
+			{
+				const FString Err = AddPinFromJson(BP, Entry, false, V->AsObject());
+				if (!Err.IsEmpty()) { return FCommonUtils::CreateErrorResponse(Err); }
+			}
+		}
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+		R->SetStringField(TEXT("dispatcher_name"), DispatcherName);
+		R->SetStringField(TEXT("graph_name"), Graph->GetName());
+		R->SetStringField(TEXT("entry_node_id"), Entry->NodeGuid.ToString());
 		return R;
 	}
 

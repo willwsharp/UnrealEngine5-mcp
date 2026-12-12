@@ -291,7 +291,8 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 					 CommandType == TEXT("set_widget_slot_property") ||
 					 CommandType == TEXT("add_widget") ||
 					 CommandType == TEXT("remove_widget") ||
-					 CommandType == TEXT("move_widget"))
+					 CommandType == TEXT("move_widget") ||
+					 CommandType == TEXT("add_widget_animation"))
 			{
 				ResultJson = WidgetCommandHandler->HandleCommand(CommandType, Params);
 			}
@@ -321,6 +322,7 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 			// Structural edits: function graphs and pins, user enums (in memory, never saved)
 			else if (CommandType == TEXT("add_function_graph") ||
 					 CommandType == TEXT("add_function_pin") ||
+					 CommandType == TEXT("add_event_dispatcher") ||
 					 CommandType == TEXT("create_user_enum") ||
 					 CommandType == TEXT("add_enum_entry"))
 			{

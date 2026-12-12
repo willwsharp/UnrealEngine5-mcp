@@ -3,7 +3,7 @@ Widget Blueprint edit tools. They change the Widget Blueprint in memory (undoabl
 and never save it. After any edit, compile with get_blueprint_compile_messages and report the result.
 Read widgets with get_widget_tree first.
 """
-from typing import Any, Dict
+from typing import Any, Dict, List
 from mcp.server.fastmcp import FastMCP
 from ..unreal_client import get_unreal_client
 
@@ -99,4 +99,32 @@ def register_widget_tools(mcp: FastMCP):
             "widget_name": widget_name,
             "new_parent_name": new_parent_name,
             "index": index
+        })
+
+    @mcp.tool()
+    def add_widget_animation(
+        blueprint_name: str,
+        blueprint_path: str,
+        animation_name: str,
+        length: float,
+        tracks: List[Dict[str, Any]],
+        append_to_existing: bool = False
+    ) -> Dict[str, Any]:
+        """Add a UMG animation (UWidgetAnimation with a MovieScene) to a Widget Blueprint, bound to widgets by name.
+        length is in seconds. tracks is a list of {widget_name, property, keys, interpolation?}:
+        property is translation_x, translation_y, scale (both axes), scale_x, scale_y, rotation or opacity
+        (RenderTransform.Translation.X, RenderOpacity, ... also work); keys is a list of {time, value} with
+        increasing times between 0 and length; interpolation is "linear" (default) or "ease_out" (cubic ease out
+        between keys, built from extra linear keys). Several tracks on one widget share one binding.
+        Example: [{"widget_name": "RootBox", "property": "translation_x", "interpolation": "ease_out",
+        "keys": [{"time": 0, "value": 400}, {"time": 0.25, "value": 0}]}]. append_to_existing=True adds the keys to tracks of an existing animation of that name (creating a missing
+        track, keeping the animation length); without it an existing name is an error. Marks the Blueprint modified.
+        Does not save."""
+        return get_unreal_client().execute_command("add_widget_animation", {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "animation_name": animation_name,
+            "length": length,
+            "tracks": tracks,
+            "append_to_existing": append_to_existing
         })
