@@ -1405,13 +1405,18 @@ def register_blueprint_tools(mcp: FastMCP):
     def create_child_blueprint(
         name: str,
         parent_blueprint: str,
-        asset_path: str = "/Game/Blueprints/"
+        asset_path: str = "/Game/Blueprints/",
+        save: bool = False
     ) -> Dict[str, Any]:
-        """Create a child Blueprint inheriting from an existing Blueprint."""
+        """Create a child Blueprint inheriting from an existing Blueprint.
+
+        The asset stays in memory (marked modified). Pass save=true to also write it to disk.
+        """
         return get_unreal_client().execute_command("create_child_blueprint", {
             "name": name,
             "parent_blueprint": parent_blueprint,
-            "asset_path": asset_path
+            "asset_path": asset_path,
+            "save": save
         })
 
     # =========================================================================

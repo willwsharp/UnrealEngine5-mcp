@@ -1374,15 +1374,24 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddCustomEventNode(const TShar
 	else if (Action == TEXT("call"))
 	{
 		// Find existing custom event to call
+		// The event can live in another graph than the one that gets the call node (for example
+		// the EventGraph event called from a function), so search every graph of the Blueprint.
 		UK2Node_CustomEvent* FoundEvent = nullptr;
-		for (UEdGraphNode* Node : TargetGraph->Nodes)
+		TArray<UEdGraph*> GraphsToSearch;
+		Blueprint->GetAllGraphs(GraphsToSearch);
+		for (UEdGraph* SearchGraph : GraphsToSearch)
 		{
-			UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node);
-			if (CustomEvent && CustomEvent->CustomFunctionName == FName(*EventName))
+			if (!SearchGraph) continue;
+			for (UEdGraphNode* Node : SearchGraph->Nodes)
 			{
-				FoundEvent = CustomEvent;
-				break;
+				UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node);
+				if (CustomEvent && CustomEvent->CustomFunctionName == FName(*EventName))
+				{
+					FoundEvent = CustomEvent;
+					break;
+				}
 			}
+			if (FoundEvent) break;
 		}
 
 		if (!FoundEvent)
@@ -4541,6 +4550,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleSetPinDefaultValue(const TShar
 	// Store original value for verification
 	FString OriginalValue = TargetPin->DefaultValue;
 	UObject* OriginalObject = TargetPin->DefaultObject;
+	const FText OriginalText = TargetPin->DefaultTextValue;
 
 	FString ValueStr;
 	double ValueNum = 0;
@@ -4657,6 +4667,12 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleSetPinDefaultValue(const TShar
 				TargetPin->DefaultValue = ValueStr;
 			}
 		}
+		else if (PinCategory == UEdGraphSchema_K2::PC_Text)
+		{
+			// Text pins keep their value in DefaultTextValue. DefaultValue is ignored at compile,
+			// so a string there reads back fine but is empty at runtime.
+			GetDefault<UEdGraphSchema_K2>()->TrySetDefaultText(*TargetPin, FText::FromString(ValueStr));
+		}
 		else
 		{
 			TargetPin->DefaultValue = ValueStr;
@@ -4730,7 +4746,8 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleSetPinDefaultValue(const TShar
 	}
 
 	// Verify value was actually changed
-	bool bValueChanged = (TargetPin->DefaultValue != OriginalValue) || (TargetPin->DefaultObject != OriginalObject);
+	bool bValueChanged = (TargetPin->DefaultValue != OriginalValue) || (TargetPin->DefaultObject != OriginalObject)
+		|| (PinCategory == UEdGraphSchema_K2::PC_Text && !TargetPin->DefaultTextValue.EqualTo(OriginalText));
 
 	FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
 
@@ -4738,7 +4755,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleSetPinDefaultValue(const TShar
 	ResultObj->SetStringField(TEXT("node_id"), NodeId);
 	ResultObj->SetStringField(TEXT("pin_name"), PinName);
 	ResultObj->SetStringField(TEXT("pin_type"), PinCategory.ToString());
-	ResultObj->SetStringField(TEXT("value_set"), TargetPin->DefaultValue);
+	ResultObj->SetStringField(TEXT("value_set"), PinCategory == UEdGraphSchema_K2::PC_Text ? TargetPin->DefaultTextValue.ToString() : TargetPin->DefaultValue);
 	if (TargetPin->DefaultObject)
 	{
 		ResultObj->SetStringField(TEXT("object_set"), TargetPin->DefaultObject->GetPathName());
@@ -5660,11 +5677,18 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleCreateChildBlueprint(const TSh
 	FAssetRegistryModule::AssetCreated(NewBlueprint);
 	Package->MarkPackageDirty();
 
-	FString PackageFileName = FPackageName::LongPackageNameToFilename(FullAssetPath, FPackageName::GetAssetPackageExtension());
-	FSavePackageArgs SaveArgs;
-	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-	SaveArgs.SaveFlags = SAVE_NoError;
-	bool bSaved = UPackage::SavePackage(Package, NewBlueprint, *PackageFileName, SaveArgs);
+	// Save only when asked. The project rule is that assets are saved when the user says so.
+	bool bSave = false;
+	Params->TryGetBoolField(TEXT("save"), bSave);
+	bool bSaved = false;
+	if (bSave)
+	{
+		FString PackageFileName = FPackageName::LongPackageNameToFilename(FullAssetPath, FPackageName::GetAssetPackageExtension());
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		SaveArgs.SaveFlags = SAVE_NoError;
+		bSaved = UPackage::SavePackage(Package, NewBlueprint, *PackageFileName, SaveArgs);
+	}
 
 	TSharedPtr<FJsonObject> ResultObj = MakeShared<FJsonObject>();
 	ResultObj->SetBoolField(TEXT("success"), true);
