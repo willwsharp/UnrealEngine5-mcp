@@ -808,9 +808,10 @@ def register_blueprint_tools(mcp: FastMCP):
         sort_by: Optional[str] = None,
         limit: int = 50,
         graph_name: Optional[str] = None,
-        include_size: bool = False
+        include_size: bool = False,
+        include_positions: bool = False
     ) -> Dict[str, Any]:
-        """List nodes in a Blueprint graph with optional filters. Returns node_id and pins. A connected pin lists every link in `connections` (node_id + pin); a pin with no `connections` is unconnected. Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units)."""
+        """List nodes in a Blueprint graph with optional filters. Returns node_id and pins. A connected pin lists every link in `connections` (node_id + pin); a pin with no `connections` is unconnected. Unconnected input pins include `default_value` / `default_object` / `default_text` when set. include_size=True adds each node's drawn width/height (graph units). include_positions=True adds pos_x/pos_y (not needed for arrange_graph)."""
         params = {
             "blueprint_name": blueprint_name,
             "blueprint_path": blueprint_path,
@@ -837,7 +838,13 @@ def register_blueprint_tools(mcp: FastMCP):
         if sort_by:
             params["sort_by"] = sort_by
 
-        return get_unreal_client().execute_command("list_blueprint_nodes", params)
+        result = get_unreal_client().execute_command("list_blueprint_nodes", params)
+        if not include_positions and isinstance(result, dict):
+            for node in result.get("nodes") or []:
+                if isinstance(node, dict):
+                    node.pop("pos_x", None)
+                    node.pop("pos_y", None)
+        return result
 
     # =========================================================================
     # Node Connection Tools
