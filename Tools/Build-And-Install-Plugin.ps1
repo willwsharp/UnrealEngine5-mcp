@@ -34,7 +34,7 @@ function Fail($msg) { Write-Host "ERROR: $msg" -ForegroundColor Red; exit 1 }
 
 # 1. Preconditions
 $editors = Get-Process -Name 'UnrealEditor', 'UnrealEditor-Cmd' -ErrorAction SilentlyContinue
-if ($editors) { Fail "An Unreal editor is running (PID $($editors.Id -join ', ')). Close it first. It locks the plugin DLL." }
+if ($editors -and -not $SkipInstall) { Fail "An Unreal editor is running (PID $($editors.Id -join ', ')). Close it first. It locks the plugin DLL." }
 if (Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'dotnet.exe' -and $_.CommandLine -match 'BuildPlugin|UnrealBuildTool' }) {
     Fail 'Another build is already running (AutomationTool allows only one at a time).'
 }

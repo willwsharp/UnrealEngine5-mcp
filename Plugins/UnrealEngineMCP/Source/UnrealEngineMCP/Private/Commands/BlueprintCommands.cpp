@@ -4881,6 +4881,57 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddBlueprintVariableNode(const
 
 	UEdGraphNode* NewNode = nullptr;
 
+	// Resolve the variable: member variables win; otherwise look for a function input
+	// parameter or local variable in this function graph and build a scoped reference.
+	auto ApplyVariableReference = [&](FMemberReference& VarRef)
+	{
+		const FName VarFName(*VariableName);
+		bool bIsMember = false;
+		for (const FBPVariableDescription& Var : Blueprint->NewVariables)
+		{
+			if (Var.VarName == VarFName) { bIsMember = true; break; }
+		}
+		if (!bIsMember && Blueprint->ParentClass && FindFProperty<FProperty>(Blueprint->ParentClass, VarFName))
+		{
+			bIsMember = true;
+		}
+		if (!bIsMember)
+		{
+			TArray<UK2Node_FunctionEntry*> Entries;
+			EventGraph->GetNodesOfClass<UK2Node_FunctionEntry>(Entries);
+			for (UK2Node_FunctionEntry* Entry : Entries)
+			{
+				for (const TSharedPtr<FUserPinInfo>& PinInfo : Entry->UserDefinedPins)
+				{
+					if (PinInfo.IsValid() && PinInfo->PinName == VarFName)
+					{
+						VarRef.SetLocalMember(VarFName, EventGraph->GetName(), FGuid());
+						return;
+					}
+				}
+				// Overridden functions inherit their signature: inputs exist only as entry output pins.
+				for (UEdGraphPin* EntryPin : Entry->Pins)
+				{
+					if (EntryPin && EntryPin->Direction == EGPD_Output && EntryPin->PinName == VarFName
+						&& EntryPin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+					{
+						VarRef.SetLocalMember(VarFName, EventGraph->GetName(), FGuid());
+						return;
+					}
+				}
+				for (const FBPVariableDescription& Local : Entry->LocalVariables)
+				{
+					if (Local.VarName == VarFName)
+					{
+						VarRef.SetLocalMember(VarFName, EventGraph->GetName(), Local.VarGuid);
+						return;
+					}
+				}
+			}
+		}
+		VarRef.SetSelfMember(VarFName);
+	};
+
 	if (NodeType.ToLower() == TEXT("get"))
 	{
 		// Create Variable Get node
@@ -4890,7 +4941,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddBlueprintVariableNode(const
 			GetNode->CreateNewGuid();
 
 			FMemberReference& VarRef = GetNode->VariableReference;
-			VarRef.SetSelfMember(FName(*VariableName));
+			ApplyVariableReference(VarRef);
 
 			GetNode->NodePosX = NodePosition.X;
 			GetNode->NodePosY = NodePosition.Y;
@@ -4911,7 +4962,7 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddBlueprintVariableNode(const
 			SetNode->CreateNewGuid();
 
 			FMemberReference& VarRef = SetNode->VariableReference;
-			VarRef.SetSelfMember(FName(*VariableName));
+			ApplyVariableReference(VarRef);
 
 			SetNode->NodePosX = NodePosition.X;
 			SetNode->NodePosY = NodePosition.Y;
