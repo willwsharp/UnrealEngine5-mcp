@@ -531,3 +531,20 @@ class TestMaterialInstance:
         mcp.ok("set_material_instance_parameter", {"asset_path": inst, "parameter_name": "Amount", "kind": "scalar", "value": 0.7})
         assert "Could not set" in mcp.err("set_material_instance_parameter", {"asset_path": inst, "parameter_name": "Missing", "kind": "scalar", "value": 1})
         assert "kind must be" in mcp.err("set_material_instance_parameter", {"asset_path": inst, "parameter_name": "Amount", "kind": "bogus", "value": 1})
+
+
+class TestDeleteFunctionGraph:
+    def params(self, scratch_blueprint, **extra):
+        folder, name = scratch_blueprint.rsplit("/", 1)
+        return {"blueprint_name": name, "blueprint_path": folder + "/", **extra}
+
+    def test_deletes_function_and_refuses_others(self, mcp, scratch_blueprint):
+        mcp.ok("add_function_graph", self.params(scratch_blueprint, function_name="Throwaway"))
+        r = mcp.ok("delete_function_graph", self.params(scratch_blueprint, graph_name="Throwaway"))
+        assert r["deleted_graph"] == "Throwaway"
+        assert "not found" in mcp.err("delete_function_graph", self.params(scratch_blueprint, graph_name="Throwaway"))
+        assert "event graph" in mcp.err("delete_function_graph", self.params(scratch_blueprint, graph_name="EventGraph"))
+
+    def test_refuses_dispatcher_signature(self, mcp, scratch_blueprint):
+        mcp.ok("add_event_dispatcher", self.params(scratch_blueprint, dispatcher_name="Sig"))
+        assert "dispatcher" in mcp.err("delete_function_graph", self.params(scratch_blueprint, graph_name="Sig"))

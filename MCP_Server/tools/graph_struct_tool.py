@@ -1,5 +1,5 @@
 """
-Structural edits the node tools cannot do: add function graphs and function pins, create and extend user enums.
+Structural edits the node tools cannot do: add and delete function graphs, add function pins, create and extend user enums.
 All edits are in memory only (nothing is saved). Compile the Blueprint afterwards.
 Type strings match add_blueprint_variable: Boolean, Integer, Float, Double, String, Name, Text, GameplayTag, Object,
 Class, Enum, Struct. Object/Class sub_type can be a class name or a /Game Blueprint path. Enum sub_type is a /Game
@@ -34,6 +34,20 @@ def register_graph_struct_tools(mcp: FastMCP):
         if outputs:
             params["outputs"] = outputs
         return get_unreal_client().execute_command("add_function_graph", params)
+
+    @mcp.tool()
+    def delete_function_graph(
+        blueprint_name: str,
+        blueprint_path: str,
+        graph_name: str,
+    ) -> Dict[str, Any]:
+        """Delete a function graph from a Blueprint by name. Refuses the EventGraph, macros and dispatcher
+        signature graphs. Not saved. Use list_graphs to see names."""
+        return get_unreal_client().execute_command("delete_function_graph", {
+            "blueprint_name": blueprint_name,
+            "blueprint_path": blueprint_path,
+            "graph_name": graph_name,
+        })
 
     @mcp.tool()
     def add_function_pin(

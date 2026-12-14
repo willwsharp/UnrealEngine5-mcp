@@ -239,6 +239,43 @@ TSharedPtr<FJsonObject> FGraphStructCommands::HandleCommand(const FString& Comma
 		return R;
 	}
 
+	if (CommandType == TEXT("delete_function_graph"))
+	{
+		FString BPName, BPPath = TEXT("/Game/Blueprints/"), GraphName;
+		if (!Params->TryGetStringField(TEXT("blueprint_name"), BPName)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'blueprint_name'")); }
+		Params->TryGetStringField(TEXT("blueprint_path"), BPPath);
+		if (!Params->TryGetStringField(TEXT("graph_name"), GraphName) || GraphName.IsEmpty()) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'graph_name'")); }
+		UBlueprint* BP = FCommonUtils::FindBlueprint(BPName, BPPath);
+		if (!BP) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint not found: %s in %s"), *BPName, *BPPath)); }
+
+		const FName GraphFName(*GraphName);
+		for (const UEdGraph* G : BP->UbergraphPages)
+		{
+			if (G && G->GetFName() == GraphFName) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Refusing to delete %s: it is an event graph (ubergraph), not a function"), *GraphName)); }
+		}
+		for (const UEdGraph* G : BP->MacroGraphs)
+		{
+			if (G && G->GetFName() == GraphFName) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Refusing to delete %s: it is a macro graph, not a function"), *GraphName)); }
+		}
+		for (const UEdGraph* G : BP->DelegateSignatureGraphs)
+		{
+			if (G && G->GetFName() == GraphFName) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Refusing to delete %s: it is an event dispatcher signature graph, not a function"), *GraphName)); }
+		}
+		UEdGraph* Target = nullptr;
+		for (UEdGraph* G : BP->FunctionGraphs)
+		{
+			if (G && G->GetFName() == GraphFName) { Target = G; break; }
+		}
+		if (!Target) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Function graph not found: %s in %s"), *GraphName, *BPName)); }
+
+		FBlueprintEditorUtils::RemoveGraph(BP, Target);
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+		R->SetStringField(TEXT("deleted_graph"), GraphName);
+		R->SetStringField(TEXT("blueprint_name"), BPName);
+		R->SetStringField(TEXT("note"), TEXT("Removed in memory only; the asset is not saved."));
+		return R;
+	}
+
 	if (CommandType == TEXT("add_event_dispatcher"))
 	{
 		FString BPName, BPPath = TEXT("/Game/Blueprints/"), DispatcherName;

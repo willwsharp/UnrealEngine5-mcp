@@ -174,6 +174,7 @@ Default configuration works out of the box. The server will:
 | Category | Tools |
 |----------|-------|
 | **Core** | `create_blueprint`, `compile_blueprint`, `analyze_blueprint`, `create_child_blueprint`, `list_graphs` |
+| **Structure** | `add_function_graph`, `delete_function_graph`, `add_function_pin`, `add_event_dispatcher`, `create_user_enum`, `add_enum_entry` |
 | **Component** | `add_component_to_blueprint`, `set_component_property`, `set_physics_properties`, `delete_component_from_blueprint`, `apply_material_to_blueprint`, `get_blueprint_material_info`, `set_mesh_material_color` |
 | **Variable** | `add_blueprint_variable`, `add_blueprint_variable_node`, `get_blueprint_variables`, `delete_blueprint_variable` |
 | **Node Graph** | `add_blueprint_event_node`, `add_custom_event_node`, `add_blueprint_function_node`, `add_blueprint_flow_control_node`, `add_function_override`, `add_blueprint_input_action_node`, `add_component_getter_node`, `add_property_get_set_node`, `add_blueprint_self_reference`, `add_blueprint_generic_node`, `list_blueprint_nodes`, `connect_blueprint_nodes`, `connect_nodes`, `set_pin_default_value`, `get_pin_value`, `set_node_property`, `disconnect_blueprint_nodes`, `delete_blueprint_node`, `add_pin`, `delete_pin`, `add_comment_box` |

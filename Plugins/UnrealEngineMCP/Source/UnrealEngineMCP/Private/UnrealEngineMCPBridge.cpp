@@ -322,6 +322,7 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 			// Structural edits: function graphs and pins, user enums (in memory, never saved)
 			else if (CommandType == TEXT("add_function_graph") ||
 					 CommandType == TEXT("add_function_pin") ||
+					 CommandType == TEXT("delete_function_graph") ||
 					 CommandType == TEXT("add_event_dispatcher") ||
 					 CommandType == TEXT("create_user_enum") ||
 					 CommandType == TEXT("add_enum_entry"))
