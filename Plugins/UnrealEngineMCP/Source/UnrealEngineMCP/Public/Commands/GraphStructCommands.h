@@ -8,6 +8,7 @@
  *  - add_function_graph : add a new function to a Blueprint, optionally with typed inputs and outputs
  *  - add_function_pin   : add a typed input or output parameter to an existing function graph
  *  - delete_function_graph : remove a user function graph (refuses event graphs, macros, dispatcher signatures)
+ *  - rename_function_graph : rename a user function graph (call nodes follow)
  *  - add_event_dispatcher : add an event dispatcher (multicast delegate variable plus signature graph) with typed inputs
  *  - create_user_enum  : create a new UserDefinedEnum asset with named entries
  *  - add_enum_entry     : append an entry to an existing UserDefinedEnum

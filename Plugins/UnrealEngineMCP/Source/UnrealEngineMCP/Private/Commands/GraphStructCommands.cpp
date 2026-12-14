@@ -276,6 +276,38 @@ TSharedPtr<FJsonObject> FGraphStructCommands::HandleCommand(const FString& Comma
 		return R;
 	}
 
+	if (CommandType == TEXT("rename_function_graph"))
+	{
+		FString BPName, BPPath = TEXT("/Game/Blueprints/"), GraphName, NewName;
+		if (!Params->TryGetStringField(TEXT("blueprint_name"), BPName)) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'blueprint_name'")); }
+		Params->TryGetStringField(TEXT("blueprint_path"), BPPath);
+		if (!Params->TryGetStringField(TEXT("graph_name"), GraphName) || GraphName.IsEmpty()) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'graph_name'")); }
+		if (!Params->TryGetStringField(TEXT("new_name"), NewName) || NewName.IsEmpty()) { return FCommonUtils::CreateErrorResponse(TEXT("Missing 'new_name'")); }
+		UBlueprint* BP = FCommonUtils::FindBlueprint(BPName, BPPath);
+		if (!BP) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint not found: %s in %s"), *BPName, *BPPath)); }
+
+		UEdGraph* Target = nullptr;
+		for (UEdGraph* G : BP->FunctionGraphs)
+		{
+			if (G && G->GetFName() == FName(*GraphName)) { Target = G; break; }
+		}
+		if (!Target) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Function graph not found: %s in %s"), *GraphName, *BPName)); }
+		if (!FindEntry(Target)) { return FCommonUtils::CreateErrorResponse(TEXT("Graph is not a user function (no entry node)")); }
+		TArray<UEdGraph*> All;
+		BP->GetAllGraphs(All);
+		for (const UEdGraph* G : All)
+		{
+			if (G && G->GetFName() == FName(*NewName)) { return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("A graph named %s already exists"), *NewName)); }
+		}
+
+		FBlueprintEditorUtils::RenameGraph(Target, NewName);
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
+		R->SetStringField(TEXT("old_name"), GraphName);
+		R->SetStringField(TEXT("graph_name"), Target->GetName());
+		R->SetStringField(TEXT("note"), TEXT("Renamed in memory only; the asset is not saved. Compile and check callers."));
+		return R;
+	}
+
 	if (CommandType == TEXT("add_event_dispatcher"))
 	{
 		FString BPName, BPPath = TEXT("/Game/Blueprints/"), DispatcherName;

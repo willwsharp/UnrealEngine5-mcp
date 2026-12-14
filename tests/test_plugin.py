@@ -548,3 +548,23 @@ class TestDeleteFunctionGraph:
     def test_refuses_dispatcher_signature(self, mcp, scratch_blueprint):
         mcp.ok("add_event_dispatcher", self.params(scratch_blueprint, dispatcher_name="Sig"))
         assert "dispatcher" in mcp.err("delete_function_graph", self.params(scratch_blueprint, graph_name="Sig"))
+
+
+class TestRenameFunctionGraph:
+    def test_rename_updates_callers(self, mcp, scratch_blueprint):
+        folder, name = scratch_blueprint.rsplit("/", 1)
+        p = {"blueprint_name": name, "blueprint_path": folder + "/"}
+        mcp.ok("add_function_graph", {**p, "function_name": "RnOld"})
+        mcp.ok("add_function_graph", {**p, "function_name": "RnCaller"})
+        mcp.ok("compile_blueprint", p)
+        mcp.ok("add_blueprint_function_node", {**p, "target_class": name + "_C", "function_name": "RnOld", "graph_name": "RnCaller"})
+        r = mcp.ok("rename_function_graph", {**p, "graph_name": "RnOld", "new_name": "RnNew"})
+        assert r["graph_name"] == "RnNew"
+        names = [g["name"] for g in mcp.ok("list_graphs", p)["graphs"]]
+        assert "RnNew" in names and "RnOld" not in names
+        msgs = mcp.ok("get_blueprint_compile_messages", p)
+        assert msgs["errors"] == 0, msgs
+        assert "already exists" in mcp.err("rename_function_graph", {**p, "graph_name": "RnNew", "new_name": "RnCaller"})
+        assert "not found" in mcp.err("rename_function_graph", {**p, "graph_name": "RnOld", "new_name": "X"})
+        nodes = mcp.ok("list_blueprint_nodes", {**p, "graph_name": "RnCaller", "format": "json", "limit": 20})
+        assert any("RnNew" in n["node_title"].replace(" ", "") for n in nodes["nodes"]), nodes
