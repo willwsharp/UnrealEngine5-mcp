@@ -43,6 +43,7 @@ public class UnrealEngineMCP : ModuleRules
 				"Projects",
 				"AssetRegistry",
 				"AssetTools",
+				"ImageCore",
 				"PropertyEditor",
 				"ToolMenus",
 				"BlueprintEditorLibrary",

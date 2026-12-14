@@ -1,5 +1,5 @@
 """
-Asset management tools: duplicate, rename/move and delete /Game assets. rename and delete change files on disk, so
+Asset management tools: import/export textures, duplicate, rename/move and delete /Game assets. rename and delete change files on disk, so
 they only report what they would do (including which assets reference the target) until apply=true.
 """
 from typing import Any, Dict
@@ -27,6 +27,23 @@ def register_asset_manage_tools(mcp: FastMCP):
     def move_asset(source_path: str, dest_path: str, apply: bool = False) -> Dict[str, Any]:
         """Same as rename_asset: move an asset to dest_path (the full new path including the asset name)."""
         return get_unreal_client().execute_command("move_asset", {"source_path": source_path, "dest_path": dest_path, "apply": apply})
+
+    @mcp.tool()
+    def import_texture(file_path: str, dest_folder: str, asset_name: str, compression: str = "Default",
+                       srgb: bool = True, overwrite: bool = False) -> Dict[str, Any]:
+        """Import a PNG/JPG/TGA/BMP file (absolute disk path) as a Texture2D at dest_folder/asset_name (e.g.
+        /Game/UI/HUD, T_Icon). compression: Default, UserInterface2D (HUD icons: no mips, UI texture group), NormalMap,
+        Masks, Grayscale or HDR. Refuses to replace an existing asset unless overwrite=true. The texture exists in
+        memory only; use save_asset to save it. Returns the asset path and size."""
+        return get_unreal_client().execute_command("import_texture", {
+            "file_path": file_path, "dest_folder": dest_folder, "asset_name": asset_name,
+            "compression": compression, "srgb": srgb, "overwrite": overwrite})
+
+    @mcp.tool()
+    def export_texture(asset_path: str, file_path: str) -> Dict[str, Any]:
+        """Write a Texture2D's source image to a PNG at file_path (absolute, must end in .png), so it can be opened as
+        an image. Returns the file path, size in pixels and file size in bytes. Does not change the asset."""
+        return get_unreal_client().execute_command("export_texture", {"asset_path": asset_path, "file_path": file_path})
 
     @mcp.tool()
     def delete_asset(asset_path: str, force: bool = False, apply: bool = False) -> Dict[str, Any]:

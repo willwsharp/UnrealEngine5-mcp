@@ -315,6 +315,8 @@ FString UUnrealEngineMCPBridge::ExecuteCommandInternal(const FString& CommandTyp
 			else if (CommandType == TEXT("duplicate_asset") ||
 					 CommandType == TEXT("rename_asset") ||
 					 CommandType == TEXT("move_asset") ||
+					 CommandType == TEXT("import_texture") ||
+					 CommandType == TEXT("export_texture") ||
 					 CommandType == TEXT("delete_asset"))
 			{
 				ResultJson = AssetManageHandler->HandleCommand(CommandType, Params);
