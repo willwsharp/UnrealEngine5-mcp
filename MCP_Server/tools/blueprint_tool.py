@@ -1050,22 +1050,36 @@ def register_blueprint_tools(mcp: FastMCP):
         blueprint_path: str,
         comment_text: str,
         position: List[float] = [0.0, 0.0],
-        size: List[float] = [400.0, 200.0]
+        size: List[float] = [400.0, 200.0],
+        graph_name: Optional[str] = None,
+        node_ids: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """Add a comment box to Blueprint graph."""
+        """Add a comment box to a Blueprint graph.
+
+        graph_name: graph to put the box in (function, macro, EventGraph...). Default: the EventGraph.
+        node_ids: node GUIDs (as returned by list_blueprint_nodes). When given, the box is sized and
+            positioned to enclose those nodes with padding, and position/size are ignored.
+        Returns the real graph_name, the comment's node_id, and its final position/size.
+        Errors if the graph or any node id does not exist.
+        """
         if err := validate_vectors("add_comment_box", log_error, [
             (position, "position", validate_vector2),
             (size, "size", validate_vector2)
         ]):
             return err
 
-        return get_unreal_client().execute_command("add_comment_box", {
+        params: Dict[str, Any] = {
             "blueprint_name": blueprint_name,
             "comment_text": comment_text,
             "position": ensure_floats(position),
             "size": ensure_floats(size),
             "blueprint_path": blueprint_path
-        })
+        }
+        if graph_name:
+            params["graph_name"] = graph_name
+        if node_ids:
+            params["node_ids"] = list(node_ids)
+        return get_unreal_client().execute_command("add_comment_box", params)
 
     # =========================================================================
     # Deletion Tools
