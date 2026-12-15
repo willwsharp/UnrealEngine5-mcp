@@ -2634,6 +2634,12 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleListBlueprintNodes(const TShar
 		NodeObj->SetStringField(TEXT("node_class"), Node->GetClass()->GetName());
 		NodeObj->SetNumberField(TEXT("pos_x"), Node->NodePosX);
 		NodeObj->SetNumberField(TEXT("pos_y"), Node->NodePosY);
+		if (const UEdGraphNode_Comment* CommentNode = Cast<UEdGraphNode_Comment>(Node))
+		{
+			NodeObj->SetStringField(TEXT("comment_text"), CommentNode->NodeComment);
+			NodeObj->SetNumberField(TEXT("width"), CommentNode->NodeWidth);
+			NodeObj->SetNumberField(TEXT("height"), CommentNode->NodeHeight);
+		}
 		if (const FVector2D* Size = NodeSizes.Find(Node))
 		{
 			NodeObj->SetNumberField(TEXT("width"), FMath::RoundToInt(Size->X));
@@ -2914,6 +2920,8 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleGetBlueprintMaterialInfo(const
 // Organization Commands
 // ============================================================================
 
+namespace GraphLayout { void MeasureNodeSizes(UEdGraph* Graph, TMap<const UEdGraphNode*, FVector2D>& OutSizes); }
+
 TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddCommentBox(const TSharedPtr<FJsonObject>& Params)
 {
 	FString BlueprintName;
@@ -2937,10 +2945,24 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddCommentBox(const TSharedPtr
 		return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Blueprint not found: %s"), *BlueprintName));
 	}
 
-	UEdGraph* EventGraph = FCommonUtils::FindOrCreateEventGraph(Blueprint);
-	if (!EventGraph)
+	// Target graph: any graph by name; default stays the EventGraph
+	FString GraphName;
+	UEdGraph* TargetGraph = nullptr;
+	if (Params->TryGetStringField(TEXT("graph_name"), GraphName) && !GraphName.IsEmpty())
 	{
-		return FCommonUtils::CreateErrorResponse(TEXT("Failed to get event graph"));
+		TargetGraph = FCommonUtils::FindGraphByName(Blueprint, GraphName);
+		if (!TargetGraph)
+		{
+			return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Graph not found: %s"), *GraphName));
+		}
+	}
+	else
+	{
+		TargetGraph = FCommonUtils::FindOrCreateEventGraph(Blueprint);
+		if (!TargetGraph)
+		{
+			return FCommonUtils::CreateErrorResponse(TEXT("Failed to get event graph"));
+		}
 	}
 
 	// Get position and size
@@ -2956,23 +2978,77 @@ TSharedPtr<FJsonObject> FBlueprintCommands::HandleAddCommentBox(const TSharedPtr
 		Size = FCommonUtils::GetVector2DFromJson(Params, TEXT("size"));
 	}
 
-	// Create comment node
-	UEdGraphNode_Comment* CommentNode = NewObject<UEdGraphNode_Comment>(EventGraph);
-	CommentNode->NodeComment = CommentText;
-	CommentNode->NodePosX = Position.X;
-	CommentNode->NodePosY = Position.Y;
-	CommentNode->NodeWidth = Size.X;
-	CommentNode->NodeHeight = Size.Y;
+	// Optional: wrap specific nodes
+	const TArray<TSharedPtr<FJsonValue>>* NodeIdsArray = nullptr;
+	TArray<UEdGraphNode*> WrappedNodes;
+	if (Params->TryGetArrayField(TEXT("node_ids"), NodeIdsArray) && NodeIdsArray && NodeIdsArray->Num() > 0)
+	{
+		for (const TSharedPtr<FJsonValue>& IdValue : *NodeIdsArray)
+		{
+			FString Id;
+			if (!IdValue.IsValid() || !IdValue->TryGetString(Id))
+			{
+				return FCommonUtils::CreateErrorResponse(TEXT("'node_ids' must be a list of node GUID strings"));
+			}
+			UEdGraphNode* Found = FCommonUtils::FindNodeByGuid(TargetGraph, Id);
+			if (!Found)
+			{
+				return FCommonUtils::CreateErrorResponse(FString::Printf(TEXT("Node not found in graph %s: %s"), *TargetGraph->GetName(), *Id));
+			}
+			WrappedNodes.AddUnique(Found);
+		}
 
-	EventGraph->AddNode(CommentNode);
+		TMap<const UEdGraphNode*, FVector2D> Sizes;
+		GraphLayout::MeasureNodeSizes(TargetGraph, Sizes);
+
+		const float Padding = 40.0f;
+		const float TitleHeight = 40.0f;
+		double MinX = DBL_MAX, MinY = DBL_MAX, MaxX = -DBL_MAX, MaxY = -DBL_MAX;
+		for (const UEdGraphNode* N : WrappedNodes)
+		{
+			const FVector2D* S = Sizes.Find(N);
+			const double W = S ? S->X : 200.0;
+			const double H = S ? S->Y : 100.0;
+			MinX = FMath::Min(MinX, (double)N->NodePosX);
+			MinY = FMath::Min(MinY, (double)N->NodePosY);
+			MaxX = FMath::Max(MaxX, N->NodePosX + W);
+			MaxY = FMath::Max(MaxY, N->NodePosY + H);
+		}
+		Position = FVector2D(MinX - Padding, MinY - Padding - TitleHeight);
+		Size = FVector2D((MaxX - MinX) + 2 * Padding, (MaxY - MinY) + 2 * Padding + TitleHeight);
+	}
+
+	const FScopedTransaction Transaction(NSLOCTEXT("UnrealEngineMCP", "AddCommentBox", "Add Comment Box (MCP)"));
+	TargetGraph->Modify();
+
+	// Create comment node
+	UEdGraphNode_Comment* CommentNode = NewObject<UEdGraphNode_Comment>(TargetGraph, NAME_None, RF_Transactional);
+	CommentNode->NodeComment = CommentText;
+	CommentNode->NodePosX = FMath::RoundToInt(Position.X);
+	CommentNode->NodePosY = FMath::RoundToInt(Position.Y);
+	CommentNode->NodeWidth = FMath::RoundToInt(Size.X);
+	CommentNode->NodeHeight = FMath::RoundToInt(Size.Y);
+
+	TargetGraph->AddNode(CommentNode, /*bFromUI*/ false, /*bSelectNewNode*/ false);
 	CommentNode->CreateNewGuid();
 	CommentNode->PostPlacedNewNode();
+	// PostPlacedNewNode may reset the text to the default; set it again
+	CommentNode->NodeComment = CommentText;
 
 	FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
 
 	TSharedPtr<FJsonObject> ResultObj = MakeShared<FJsonObject>();
 	ResultObj->SetStringField(TEXT("node_id"), CommentNode->NodeGuid.ToString());
-	ResultObj->SetStringField(TEXT("comment_text"), CommentText);
+	ResultObj->SetStringField(TEXT("graph_name"), TargetGraph->GetName());
+	ResultObj->SetStringField(TEXT("comment_text"), CommentNode->NodeComment);
+	ResultObj->SetNumberField(TEXT("wrapped_node_count"), WrappedNodes.Num());
+	TArray<TSharedPtr<FJsonValue>> PosArr, SizeArr;
+	PosArr.Add(MakeShared<FJsonValueNumber>(CommentNode->NodePosX));
+	PosArr.Add(MakeShared<FJsonValueNumber>(CommentNode->NodePosY));
+	SizeArr.Add(MakeShared<FJsonValueNumber>(CommentNode->NodeWidth));
+	SizeArr.Add(MakeShared<FJsonValueNumber>(CommentNode->NodeHeight));
+	ResultObj->SetArrayField(TEXT("position"), PosArr);
+	ResultObj->SetArrayField(TEXT("size"), SizeArr);
 	ResultObj->SetBoolField(TEXT("success"), true);
 	return ResultObj;
 }

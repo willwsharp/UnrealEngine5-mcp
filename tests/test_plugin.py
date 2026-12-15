@@ -1,5 +1,6 @@
 """Integration tests for the plugin's commands. See conftest.py for how they run."""
 import pytest
+from conftest import TEST_FOLDER
 
 
 def widget_names(node, out=None):
@@ -568,3 +569,65 @@ class TestRenameFunctionGraph:
         assert "not found" in mcp.err("rename_function_graph", {**p, "graph_name": "RnOld", "new_name": "X"})
         nodes = mcp.ok("list_blueprint_nodes", {**p, "graph_name": "RnCaller", "format": "json", "limit": 20})
         assert any("RnNew" in n["node_title"].replace(" ", "") for n in nodes["nodes"]), nodes
+
+class TestCommentBox:
+    @pytest.fixture(scope="class")
+    def bp(self, mcp, run_id):
+        name = f"BP_Comment_{run_id}"
+        mcp.ok("create_asset", {"asset_path": f"{TEST_FOLDER}/{name}", "asset_class": "Blueprint",
+                                "factory_properties": {"ParentClass": "/Script/Engine.Actor"}})
+        return {"blueprint_name": name, "blueprint_path": TEST_FOLDER + "/"}
+
+    @pytest.fixture(scope="class")
+    def func(self, mcp, bp):
+        r = mcp.ok("add_function_graph", {**bp, "function_name": "CommentFunc"})
+        nodes = []
+        for i, pos in enumerate([[400, 100], [900, 500]]):
+            n = mcp.ok("add_blueprint_function_node", {
+                **bp, "function_name": "PrintString", "target_class": "KismetSystemLibrary",
+                "graph_name": "CommentFunc", "node_position": pos})
+            nodes.append(n["node_id"])
+        return {"graph": r["graph_name"], "nodes": nodes}
+
+    def nodes(self, mcp, bp, graph):
+        return mcp.ok("list_blueprint_nodes", {**bp, "graph_name": graph})["nodes"]
+
+    def test_box_lands_in_function_graph_with_text(self, mcp, bp, func):
+        r = mcp.ok("add_comment_box", {**bp, "comment_text": "Hello box", "graph_name": "CommentFunc",
+                                       "position": [10, 20], "size": [300, 150]})
+        assert r["graph_name"] == "CommentFunc"
+        assert r["comment_text"] == "Hello box"
+        found = [n for n in self.nodes(mcp, bp, "CommentFunc") if n["node_id"] == r["node_id"]]
+        assert found and found[0]["comment_text"] == "Hello box"
+        assert found[0]["pos_x"] == 10 and found[0]["pos_y"] == 20
+        # and not in the EventGraph
+        assert all(n["node_id"] != r["node_id"] for n in self.nodes(mcp, bp, "EventGraph"))
+
+    def test_default_graph_is_event_graph(self, mcp, bp):
+        r = mcp.ok("add_comment_box", {**bp, "comment_text": "In event graph"})
+        assert r["graph_name"] == "EventGraph"
+        assert any(n["node_id"] == r["node_id"] and n["comment_text"] == "In event graph"
+                   for n in self.nodes(mcp, bp, "EventGraph"))
+
+    def test_wraps_given_nodes(self, mcp, bp, func):
+        r = mcp.ok("add_comment_box", {**bp, "comment_text": "Wrapper", "graph_name": "CommentFunc",
+                                       "node_ids": func["nodes"]})
+        assert r["wrapped_node_count"] == 2
+        x, y = r["position"]
+        w, h = r["size"]
+        by_id = {n["node_id"]: n for n in self.nodes(mcp, bp, "CommentFunc")}
+        for nid in func["nodes"]:
+            n = by_id[nid]
+            assert x < n["pos_x"] and y < n["pos_y"]
+            assert n["pos_x"] < x + w and n["pos_y"] < y + h
+        assert by_id[r["node_id"]]["comment_text"] == "Wrapper"
+
+    def test_bad_graph_errors(self, mcp, bp):
+        assert "Graph not found" in mcp.err("add_comment_box", {**bp, "comment_text": "x", "graph_name": "NoSuchGraph"})
+
+    def test_bad_node_id_errors_and_adds_nothing(self, mcp, bp, func):
+        before = len(self.nodes(mcp, bp, "CommentFunc"))
+        err = mcp.err("add_comment_box", {**bp, "comment_text": "x", "graph_name": "CommentFunc",
+                                          "node_ids": [func["nodes"][0], "00000000000000000000000000000000"]})
+        assert "Node not found" in err
+        assert len(self.nodes(mcp, bp, "CommentFunc")) == before
