@@ -631,3 +631,38 @@ class TestCommentBox:
                                           "node_ids": [func["nodes"][0], "00000000000000000000000000000000"]})
         assert "Node not found" in err
         assert len(self.nodes(mcp, bp, "CommentFunc")) == before
+
+
+class TestCallFunctionWithLocals:
+    """A Blueprint function's local values make its structure larger than its parameter block. call_function used to
+    allocate only the parameter block, so each call wrote past the buffer and corrupted the heap."""
+
+    def test_many_calls_to_a_function_with_many_locals(self, mcp, scratch_blueprint, run_id):
+        folder, name = scratch_blueprint.rsplit("/", 1)
+        bp = {"blueprint_name": name, "blueprint_path": folder + "/"}
+        g = "SumWithLocals"
+        made = mcp.ok("add_function_graph", {**bp, "function_name": g, "inputs": [{"name": "Start", "type": "Float"}],
+                                             "outputs": [{"name": "Total", "type": "Float"}]})
+        entry, result = made["entry_node_id"], made["result_node_id"]
+
+        def connect(a, a_pin, b, b_pin):
+            mcp.ok("connect_blueprint_nodes", {**bp, "graph_name": g, "source_node_id": a, "source_pin": a_pin,
+                                               "target_node_id": b, "target_pin": b_pin})
+
+        previous, pin = entry, "Start"
+        for i in range(40):  # each node stores its result in a local value of the function
+            node = mcp.ok("add_blueprint_function_node", {
+                **bp, "graph_name": g, "function_name": "Add_DoubleDouble",
+                "target_class": "KismetMathLibrary", "node_position": [200 * (i + 1), 200]})["node_id"]
+            connect(previous, pin, node, "A")
+            mcp.ok("set_pin_default_value", {**bp, "node_id": node, "pin_name": "B", "value": "1.0"})
+            previous, pin = node, "ReturnValue"
+        connect(entry, "then", result, "execute")
+        connect(previous, pin, result, "Total")
+        assert mcp.ok("get_blueprint_compile_messages", bp)["errors"] == 0
+
+        target = f"{scratch_blueprint}.Default__{name}_C"
+        for i in range(300):
+            r = mcp.ok("call_function", {"target": target, "function_name": g, "args": {"Start": i}})
+            assert r["outputs"]["Total"] == i + 40
+        mcp.ok("get_world_settings")  # the editor is still alive

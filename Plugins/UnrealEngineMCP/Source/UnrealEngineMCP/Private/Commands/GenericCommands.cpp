@@ -197,7 +197,9 @@ TSharedPtr<FJsonObject> FGenericCommands::HandleCallFunction(const TSharedPtr<FJ
 	}
 
 	// Build the parameter block
-	uint8* Frame = static_cast<uint8*>(FMemory::Malloc(FMath::Max<int32>(Func->ParmsSize, 1), 16));
+	// InitializeStruct and DestroyStruct touch the whole structure (parameters AND Blueprint local variables),
+	// which is larger than ParmsSize. A ParmsSize buffer would be overrun and corrupt the heap.
+	uint8* Frame = static_cast<uint8*>(FMemory::Malloc(FMath::Max<int32>(Func->GetStructureSize(), 1), FMath::Max<int32>(Func->GetMinAlignment(), 16)));
 	Func->InitializeStruct(Frame);
 	auto Cleanup = [&]() { Func->DestroyStruct(Frame); FMemory::Free(Frame); };
 
