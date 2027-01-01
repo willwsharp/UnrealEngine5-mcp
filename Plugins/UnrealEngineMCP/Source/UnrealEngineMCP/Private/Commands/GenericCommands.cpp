@@ -237,7 +237,13 @@ TSharedPtr<FJsonObject> FGenericCommands::HandleCallFunction(const TSharedPtr<FJ
 	}
 
 	{
-		const FScopedTransaction Transaction(FText::FromString(FString::Printf(TEXT("MCP call %s"), *FunctionName)));
+		// No undo record during play. Objects that play creates (for example widgets owned by the game instance) would stay
+		// in the undo buffer, and the editor asserts in EndPlayMap ("from PIE level still referenced") when play stops.
+		TOptional<FScopedTransaction> Transaction;
+		if (!GEditor || !GEditor->PlayWorld)
+		{
+			Transaction.Emplace(FText::FromString(FString::Printf(TEXT("MCP call %s"), *FunctionName)));
+		}
 		Target->ProcessEvent(Func, Frame);
 	}
 
